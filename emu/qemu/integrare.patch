@@ -1,3 +1,24 @@
+diff --git a/accel/tcg/tcg-accel-ops-icount.c b/accel/tcg/tcg-accel-ops-icount.c
+index 9e1ae66..f6a98b2 100644
+--- a/accel/tcg/tcg-accel-ops-icount.c
++++ b/accel/tcg/tcg-accel-ops-icount.c
+@@ -98,6 +98,16 @@ int64_t icount_percpu_budget(int cpu_count)
+     if (timeslice == 0) {
+         timeslice = limit;
+     }
++    /*
++     * IBV: cele două nuclee ale lui S3 merg deodată, aici pe rând. Cu felii
++     * cât jumătate din timpul până la următorul temporizator (zeci de mii de
++     * instrucțiuni), un nucleu poate elibera și relua un spinlock în aceeași
++     * felie, iar celălalt, care îl așteaptă cu întreruperile mascate, nu-l mai
++     * prinde liber: așa rămânea nedeservită întreruperea BUSY a panoului și
++     * cipul se trezea din somnul ușor iar și iar. Feliile scurte țin nucleele
++     * aproape la pas, ca pe cip.
++     */
++    timeslice = MIN(timeslice, 1000);
+ 
+     return timeslice;
+ }
 diff --git a/hw/Kconfig b/hw/Kconfig
 index 1b4e9bb..45851df 100644
 --- a/hw/Kconfig

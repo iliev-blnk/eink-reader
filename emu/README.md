@@ -47,7 +47,7 @@ secunde; cu `--realtime` merge după ceasul calculatorului.
 
 ## Ce verifică `emu/test.sh`
 
-Rezultatele de la 2026-11-19, firmware-ul de la acea dată (cu somnul ușor din FW-7):
+Rezultatele de la 2026-11-30, firmware-ul de la acea dată (cu formatul IBV 1.0):
 
 | verificare | ce face | rezultat |
 |---|---|---|
@@ -118,7 +118,13 @@ CMD13 răspundea cu formatul greșit. Fără ele driverul ESP-IDF nu putea monta
 cardul. Tot acolo sunt cele două schimbări pentru somnul ușor. Temporizatorul
 sistemului stă cât doarme cipul, iar ESP-IDF își pune singur ceasul la zi din
 contorul RTC. Oscilatorul RC lent are 136 kHz, cât măsoară și calibrarea. Cu
-150 kHz, ceasul firmware-ului ar merge cu 10% înainte după fiecare somn. `emu/mkcard.py` face imaginea de card (MBR + FAT32 cu nume lungi) fără
+150 kHz, ceasul firmware-ului ar merge cu 10% înainte după fiecare somn.
+Tot în patch, QEMU rulează cele două nuclee pe rând în felii de cel mult 1000 de
+instrucțiuni. Cu feliile lui, cât jumătate din timpul până la următorul
+temporizator, un nucleu elibera și relua un spinlock în aceeași felie. Celălalt
+nucleu îl aștepta cu întreruperile mascate și nu-l prindea niciodată liber, așa
+că întreruperea BUSY rămânea nedeservită, iar cipul se trezea din somnul ușor
+de zeci de mii de ori. `emu/mkcard.py` face imaginea de card (MBR + FAT32 cu nume lungi) fără
 root și fără unelte din afară.
 
 Reîmprospătarea parțială e modelată diferențial, ca pe panou: se mișcă doar

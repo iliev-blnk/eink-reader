@@ -28,8 +28,9 @@ if [ "$(git -C "$src" rev-parse HEAD)" != "$commit" ]; then
     exit 1
 fi
 
-# Legătura cu restul QEMU-ului, cele două reparații din modelul cardului SD și
-# ceasurile din somnul ușor (temporizatorul sistemului stă, RC lent la 136 kHz).
+# Legătura cu restul QEMU-ului, cele două reparații din modelul cardului SD,
+# ceasurile din somnul ușor (temporizatorul sistemului stă, RC lent la 136 kHz)
+# și feliile scurte în care rulează pe rând cele două nuclee.
 if git -C "$src" apply --reverse --check "$here/qemu/integrare.patch" 2>/dev/null; then
     :
 else

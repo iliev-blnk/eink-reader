@@ -24,6 +24,13 @@ Materialul brut pentru redactarea lucrării de diplomă despre cititorul e-ink.
 
 ## Jurnal
 
+### 2026-11-30: emulatorul, nucleele rulate în felii scurte
+- Ce era: `auto` și `perf` din `emu/test.sh` aveau o întoarcere automată în plus. După ce panoul se oprea, cipul se trezea din somnul ușor la fiecare milisecundă, timp de 27 de secunde (~27.600 de treziri), iar întoarcerea de la 107 s venea la 129 s.
+- Cauza: QEMU, cu `-icount`, rulează cele două nuclee pe rând, fiecare câte o felie cât jumătate din timpul până la următorul temporizator. Nucleul 1, care adormea cipul, elibera și relua în aceeași felie spinlock-ul gestionării energiei. Nucleul 0 îl aștepta cu întreruperile mascate (nivelul 3), deci nu ajungea la întreruperea GPIO a lui BUSY. `wait_idle` nu dezarma trezirea pe nivel, iar cipul se trezea iar și iar. Găsit cu starea procesoarelor (INTSET, INTENABLE, PS, EPC4) scrisă la fiecare trezire. Pe cip nucleele merg deodată, așa că nu e o greșeală a firmware-ului.
+- Ce e: `integrare.patch` limitează felia la 1000 de instrucțiuni (100 și 300 dau același rezultat). Au rămas ~27 de treziri imediate, câte una la fiecare reîmprospătare, când BUSY e deja sus la adormire.
+- Verificat: `emu/test.sh` 6/6 (ui, auto, carte, perf, bringup, repetare). Rularea întreagă durează acum 25 s, față de câteva minute. Patch-ul se aplică pe sursa curată a QEMU, iar testele simulatorului trec.
+- Ce nu e: tot nimic rulat pe hardware.
+
 ### 2026-11-30: formatul IBV, înghețat ca 1.0 (SPEC-4)
 - Ce e: antetul scrie acum versiunea `01 00`; `ibv.py` și cititorul din firmware refuză orice versiune majoră în afară de 1 (deci și ciornele 0.1). Structura e cea revizuită în SPEC-2, neschimbată. `book_id` rămâne același, pentru că nu acoperă antetul. Exemplul lucrat, cartea de test a simulatorului și corpusul (26 de cărți) sunt refăcute.
 - Verificat: 75 de teste ale convertorului (unul nou: o versiune minoră mai mare se acceptă, majorele 0 și 2 se refuză), imaginile de referință ale simulatorului și corpusul, testul diferențial (5000 de cazuri, 0 încălcări), ambele variante de firmware se compilează.

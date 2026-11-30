@@ -1,6 +1,6 @@
-# Formatul de carte IBV, v0.1
+# Formatul de carte IBV, v1.0
 
-Stare: **ciornă, revizuită (SPEC-2) pe 2026-11-22; urmează înghețarea ca 1.0 (SPEC-4).** Scrisă pe 2026-10-26.
+Stare: **înghețată ca 1.0 (SPEC-4) pe 2026-11-30.** Scrisă pe 2026-10-26, revizuită (SPEC-2) pe 2026-11-22. De acum orice schimbare crește o versiune (secțiunea 8).
 Implementarea de referință: `tools/converter/ibv.py` (cititor, scriitor, validator). Teste: `tools/converter/test_ibv.py`.
 Exemplu lucrat: `spec/examples/example.ibv`, generat de `spec/examples/make_example.py`.
 
@@ -60,8 +60,8 @@ Dispozitivul găsește secțiunile doar prin director și nu presupune niciodat�
 | Deplasament | Mărime | Câmp | Valoare / semnificație |
 |---:|---:|---|---|
 | 0 | 8 | `magic` | `89 49 42 56 0D 0A 1A 0A` = `\x89IBV\r\n\x1a\n` |
-| 8 | 1 | `version_major` | 0 |
-| 9 | 1 | `version_minor` | 1 |
+| 8 | 1 | `version_major` | 1 |
+| 9 | 1 | `version_minor` | 0 |
 | 10 | 2 | `header_size` | 44. Directorul începe aici. Versiunile viitoare pot mări antetul; cititoarele sar ce nu cunosc. |
 | 12 | 4 | `flags` | 0. Rezervat. |
 | 16 | 8 | `book_id` | primii 8 octeți din SHA-256 peste conținutul META, apoi fiecare înregistrare codificată, în ordine (vezi 3.7) |
@@ -229,7 +229,7 @@ Afișarea hex, cu fiecare câmp comentat (deplasamente în hex):
 
 ```
 0000  89 49 42 56 0d 0a 1a 0a      magic
-0008  00 01                        versiunea 0.1
+0008  01 00                        versiunea 1.0
 000a  2c 00                        header_size = 44
 000c  00 00 00 00                  flags
 0010  43 cd 94 74 31 9d 51 73      book_id
@@ -238,7 +238,7 @@ Afișarea hex, cu fiecare câmp comentat (deplasamente în hex):
 0020  04 00                        section_count = 4
 0022  00 00                        rezervat
 0024  aa f1 19 ab                  directory_crc
-0028  89 0c c5 4e                  header_crc (octeții 0x00–0x27)
+0028  f2 e1 f8 b1                  header_crc (octeții 0x00–0x27)
 
 002c  4d 45 54 41  6c 00 00 00  11 00 00 00  56 34 22 21    META  @108, 17 B
 003c  54 4f 43 20  7d 00 00 00  0b 00 00 00  9f d4 ab 99    TOC   @125, 11 B
@@ -278,7 +278,7 @@ Același fișier prin afișare:
 
 ```
 $ python3 tools/converter/ibv.py dump spec/examples/example.ibv
-version 0.1  book_id 43cd9474319d5173  paragraphs 5  text 53 B  file 240 B
+versiunea 1.0  book_id 43cd9474319d5173  paragrafe 5  text 53 B  fișier 240 B
 ...
       0 HEADING 00000010 runs=[] 'I'
       1 PARA    00000100 runs=[] 'Stau câ·teo·da·tă.'
@@ -384,7 +384,8 @@ Testele (`test_ibv.py`) inversează pe rând fiecare bit al unui fișier exemplu
 
 - Versiunea **majoră**: un cititor refuză orice versiune majoră pe care n-o cunoaște.
 - Versiunea **minoră**: doar adăugiri compatibile, ca secțiuni, chei META, tipuri sau biți de stil noi. Cititoarele le ignoră deja după regulile de mai sus.
-- În **0.x** se poate schimba orice. Formatul se îngheață ca **1.0** odată ce convertorul, validatorul, simulatorul și firmware-ul îl implementează toate (SPEC-4). După aceea, orice schimbare crește o versiune.
+- În **0.x** se putea schimba orice. Formatul s-a înghețat ca **1.0** pe 2026-11-30, după ce convertorul, validatorul, simulatorul și firmware-ul îl implementau toate și testul diferențial (secțiunea 7) nu mai găsea nepotriviri (SPEC-4). De atunci orice schimbare crește o versiune: minoră pentru adăugirile de mai sus, majoră pentru orice altceva.
+- Fișierele 0.1 nu se mai citesc: au aceeași structură, dar versiunea majoră 0 nu promitea nimic, iar pe niciun card nu există cărți care să merite păstrate. Se convertesc din nou.
 
 ## 9. Alegeri de proiectare și alternativele respinse
 
@@ -395,7 +396,7 @@ Testele (`test_ibv.py`) inversează pe rând fiecare bit al unui fișier exemplu
 | Blocuri de ≤ 32 KB, comprimate independent | Un flux DEFLATE pe capitol, cum spunea întâi planul general | Un capitol nu are limită de mărime: o carte TXT e un singur capitol, iar cel mai lung capitol din *Moara cu noroc* are 37 KB, deja peste fereastra DEFLATE de 32 KB. Saltul într-un flux DEFLATE înseamnă decodare de la începutul lui. Blocurile fac constante și memoria folosită, și timpul de salt. **Asta înlocuiește „compresia pe capitol” din planul general.** |
 | DEFLATE | LZ4, heatshrink, fără compresie | Decodorul e deja în ROM-ul ESP32-S3, deci costă zero flash, iar DEFLATE comprimă textul mai bine decât LZ4. E5 măsoară timpul de decodare pe dispozitiv. |
 | Varinturi în înregistrări | u16/u32 fixe | Majoritatea lungimilor sunt sub 128, deci 1 octet în loc de 4. Câmpurile antetului rămân de lățime fixă ca să fie ușor de citit și de sărit. |
-| Director de secțiuni cu etichete | Structură fixă | Cititoarele sar secțiunile necunoscute, deci firmware-ul v0.x merge mai departe cu fișiere mai noi: aceeași idee ca la chunk-urile PNG și tabelele TrueType. |
+| Director de secțiuni cu etichete | Structură fixă | Cititoarele sar secțiunile necunoscute, deci un firmware 1.0 merge mai departe cu fișiere 1.x mai noi: aceeași idee ca la chunk-urile PNG și tabelele TrueType. |
 | Poziția = (paragraf, octet) | Numărul paginii sau un deplasament global în octeți | Supraviețuiește schimbărilor de font și de setări. Deplasamentul global ar supraviețui și el, dar perechea duce direct la căutarea blocului. |
 | `book_id` peste conținutul necomprimat | Hash al fișierului sau numele fișierului | Supraviețuiește reîmpărțirii în blocuri, recompresiei și redenumirii și se schimbă exact când se schimbă textul. |
 
@@ -416,7 +417,7 @@ Mărimile sunt în octeți. Textul simplu înseamnă sursa fără cratimele moi.
 - Blocurile de 32 KB mai economisesc 6–8 %, dar dublează decodarea în cazul cel mai rău la fiecare salt. Dacă merită depinde de timpul de decomprimare a unui bloc pe dispozitiv. Asta e întrebarea lui E5, împreună cu E2.
 - Întrebări pentru E5: surplusul cratimelor moi s-ar putea elimina păstrând punctele de rupere ca o listă de biți pe înregistrare. E mai mic, dar complică parcurgerea textului în motorul de paginare. De măsurat înainte de a decide.
 
-## 11. Nu sunt în v0.1 (candidați pentru mai târziu)
+## 11. Nu sunt în v1.0 (candidați pentru o versiune minoră sau majoră)
 
 - Notele de subsol și de final. EPUB le are; le trebuie o țintă de legătură plus o vedere „note”.
 - Imaginile din cărți. Nu sunt un obiectiv pentru v1; e suportată doar coperta.
@@ -432,3 +433,4 @@ Mărimile sunt în octeți. Textul simplu înseamnă sursa fără cratimele moi.
 - **0.1** (2026-10-27) `layout_hash` include și modul de rupere în rânduri (greedy sau încadrare totală, LAY-5).
 - **0.1** (2026-10-27) Secțiunea 6: fișierul `/.ibv/recent` (cărțile recente și ce se citea la somn), scris de interfață (FW-10).
 - **0.1** (2026-11-22) Revizuirea SPEC-2 cu testul diferențial (secțiunea 7). Reguli precizate: varinturile canonice și < 2³²; META, TOC și BLKS fără octeți în plus; valorile META și titlurile din cuprins fără caractere de control; coperta cu metoda 0 sau 1 și lungimea exactă; un tip de înregistrare necunoscut poate fi fără text, cum spunea deja 3.6. Firmware-ul nu mai limitează directorul la 16 secțiuni, refuză varinturile ≥ 2³² și copertele mai mari de 240 × 416. Validatorul refuza cu o excepție Python, în loc de mesaj, cam 1 din 10 fișiere stricate, și accepta un BLKS cu octeți în plus pe care firmware-ul îl refuza. Niciuna nu schimbă cărțile scrise de convertor: toate cele 26 din corpus trec.
+- **1.0** (2026-11-30) Înghețat (SPEC-4). Structura e cea din 0.1 după revizuirea SPEC-2; se schimbă doar octeții versiunii (`01 00`), deci și `header_crc`. `book_id` rămâne același, pentru că nu acoperă antetul. Cititoarele refuză versiunea majoră 0.

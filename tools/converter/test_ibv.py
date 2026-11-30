@@ -108,12 +108,20 @@ class Rejects(unittest.TestCase):
         with self.assertRaises(FormatError):
             ibv.write(b)
 
-    def test_newer_major_version_rejected(self):
+    def test_other_major_version_rejected(self):
+        # 2.x e mai nou decât cititorul; 0.x e ciorna dinainte de înghețare (SPEC-4).
+        for major in (ibv.VERSION[0] + 1, 0):
+            data = bytearray(ibv.write(sample()))
+            data[8] = major
+            data[40:44] = struct.pack("<I", ibv.crc32(bytes(data[:40])))
+            with self.subTest(major=major), self.assertRaises(FormatError):
+                ibv.parse(bytes(data))
+
+    def test_newer_minor_version_accepted(self):
         data = bytearray(ibv.write(sample()))
-        data[8] = 1
+        data[9] = ibv.VERSION[1] + 1
         data[40:44] = struct.pack("<I", ibv.crc32(bytes(data[:40])))
-        with self.assertRaises(FormatError):
-            ibv.parse(bytes(data))
+        self.assertEqual(ibv.parse(bytes(data)).version, (ibv.VERSION[0], ibv.VERSION[1] + 1))
 
 
 class LineInput(unittest.TestCase):

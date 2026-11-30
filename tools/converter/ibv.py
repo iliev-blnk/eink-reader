@@ -23,7 +23,7 @@ import zlib
 from dataclasses import dataclass, field
 
 MAGIC = b"\x89IBV\r\n\x1a\n"
-VERSION = (0, 1)
+VERSION = (1, 0)
 HEADER_SIZE = 44
 DIR_ENTRY_SIZE = 16
 BLOCK_ENTRY_SIZE = 24

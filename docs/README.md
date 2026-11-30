@@ -24,6 +24,11 @@ Materialul brut pentru redactarea lucrării de diplomă despre cititorul e-ink.
 
 ## Jurnal
 
+### 2026-11-30: formatul IBV, înghețat ca 1.0 (SPEC-4)
+- Ce e: antetul scrie acum versiunea `01 00`; `ibv.py` și cititorul din firmware refuză orice versiune majoră în afară de 1 (deci și ciornele 0.1). Structura e cea revizuită în SPEC-2, neschimbată. `book_id` rămâne același, pentru că nu acoperă antetul. Exemplul lucrat, cartea de test a simulatorului și corpusul (26 de cărți) sunt refăcute.
+- Verificat: 75 de teste ale convertorului (unul nou: o versiune minoră mai mare se acceptă, majorele 0 și 2 se refuză), imaginile de referință ale simulatorului și corpusul, testul diferențial (5000 de cazuri, 0 încălcări), ambele variante de firmware se compilează.
+- Ce nu e: scenariile `auto` și `perf` din `emu/test.sh` eșuează și pe commitul de dinainte, cu aceleași cadre diferite (027, 029, un cadru 030 în plus), deci nu țin de înghețare. De căutat separat. Formatul de font IBF rămâne 0.1.
+
 ### 2026-11-22: formatul IBV, revizuit cu un test diferențial (SPEC-2)
 - Ce e: `tools/fuzz/conformanta.py` dă aceleași cărți stricate (cu CRC-urile refăcute) cititorului din firmware și validatorului și verifică că tot ce acceptă validatorul, firmware-ul citește identic.
 - Ce s-a găsit: validatorul cădea cu excepții Python pe ~1 din 10 fișiere stricate și accepta un BLKS cu octeți în plus pe care firmware-ul îl refuza; firmware-ul refuza cărțile valide cu peste 16 secțiuni. Plus din citire: varinturi ≥ 2³², coperte mai mari decât ecranul, tipuri necunoscute fără text. Toate reparate, specificația precizată; 20.000 de cazuri, 0 încălcări; corpusul, simulatorul, fuzzerele și firmware-ul trec.

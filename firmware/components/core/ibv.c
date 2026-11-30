@@ -143,7 +143,7 @@ static ibv_err_t open_book(ibv_t *b, const char *path, bool full)
     if (!crc32_ok(crc32_update(0, h, 40), rd32(h + 40))) goto fail;
     err = IBV_ERR_VERSION;
     uint16_t hsize = rd16(h + 10);
-    if (h[8] != 0 || hsize < HEADER_SIZE) goto fail;
+    if (h[8] != 1 || hsize < HEADER_SIZE) goto fail;
     b->version_minor = h[9];
     memcpy(b->book_id, h + 16, 8);
     b->paragraph_count = rd32(h + 24);

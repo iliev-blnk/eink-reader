@@ -191,7 +191,7 @@ Deciziile mele de proiectare (de justificat în specificație):
 - [x] SPEC-1 Scrierea v0.1 cu o diagramă la nivel de octet și un exemplu lucrat. Făcut 2026-10-26: `spec/book-format.md`, codecul + validatorul de referință `tools/converter/ibv.py` (15 teste), exemplul `spec/examples/example.ibv`.
 - [x] SPEC-2 Revizuirea. Alegerea numelui și a extensiei (Q5). Numele e ales: IBV. Revizuit pe 2026-11-22 cu testul diferențial firmware–validator (`tools/fuzz/conformanta.py`): 3 nepotriviri găsite și reparate, regulile precizate în specificație, 0 încălcări pe 20.000 de cazuri.
 - [x] SPEC-3 Specificația formatului de font v0.1. Făcut 2026-10-26: `spec/font-format.md` (IBF), codecul + validatorul de referință `tools/fonttool/ibf.py`, încărcătorul C `firmware/components/core/font.c` care verifică aceleași reguli.
-- [ ] SPEC-4 Înghețarea v1.0 după ce convertorul și firmware-ul o implementează amândouă. Schimbările de după cresc versiunea.
+- [x] SPEC-4 Înghețarea v1.0 după ce convertorul și firmware-ul o implementează amândouă. Schimbările de după cresc versiunea. Făcut 2026-11-30: antetul `01 00`, cititoarele refuză majora 0, exemplul și corpusul refăcute.
 
 **Gata când:** convertorul îl scrie, validatorul îl verifică, firmware-ul și simulatorul îl citesc, iar specificația se potrivește cu toate trei.
 

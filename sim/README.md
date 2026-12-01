@@ -11,7 +11,9 @@ Compilează nucleul portabil al firmware-ului (`firmware/components/core`: fontu
     sim/build/sim breaks corpus/out/*.ibv --fonts tools/fonttool/out/fam > rupturi.txt   # rândurile fiecărui paragraf, pentru tools/texref
     sim/make_card.sh                                                       # sim/out/card: corpusul și fonturile, ca pe cardul SD
     sim/build/sim ui sim/out/card -o sim/out/ui --idle --keys "m m n n N M n"   # toată interfața, pe un scenariu de apăsări
-    sim/test/run.sh                                                        # testul cu imagini de referință
+    sim/build/sim state sim/out/card                                       # ce ține minte cititorul: recente, poziții, semne
+    sim/test/run.sh                                                        # testul cu imagini de referință, plus `cadere`
+    sim/test/crash.py sim/build/sim-crash sim/build/sim sim/test/layout.ibv   # curentul cade înainte de fiecare pas (sim/crash.c)
 
 Fără `-f` se folosește fontul de interfață inclus. Opțiuni de paginare: `--margin`, `--indent`, `--line-gap`, `--para-gap`, `--ragged`, `--no-hyphen`, `--no-chapter-page`, `--no-keep-lines`, `--greedy` (rupere greedy în loc de încadrare totală).
 

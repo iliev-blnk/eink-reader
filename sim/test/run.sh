@@ -133,6 +133,20 @@ if [ "$update" = 0 ]; then
     fi
 fi
 
+# Căderea de curent la fiecare pas care schimbă cardul (sim/crash.c): poziția,
+# semnele și lista cărților recente rămân cele de dinainte sau cele de după
+# scrierea întreruptă, iar dispozitivul pornește din nou. Scenariul `ui`, apoi
+# `pg`, care șterge și indexuri.
+if [ "$update" = 0 ]; then
+    for keys in "m m n n m n n m M n m n n n m m p M n" "m m $sp $sp $mg $mg $sp $sp M n"; do
+        if r=$(python3 "$here/crash.py" "$sim-crash" "$sim" "$here/layout.ibv" --keys "$keys"); then
+            echo "ok    cadere: $(echo "$r" | tail -1)"
+        else
+            echo "EȘUAT cadere:"; echo "$r"; fail=1
+        fi
+    done
+fi
+
 books=$(ls "$here"/../../corpus/out/*.ibv 2>/dev/null || true)
 if [ -n "$books" ] && [ "$1" != --update ]; then
     # shellcheck disable=SC2086

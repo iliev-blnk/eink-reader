@@ -4,8 +4,10 @@
 // card, numite după book_id în hex.
 //
 // Fiecare începe cu un cod magic și se termină cu un CRC32 al octeților
-// dinainte; unul greșit e ignorat. Scrierea trece prin `<nume>.tmp`, ca o cădere
-// de curent să piardă cel mult fișierul, nu să lase unul greșit.
+// dinainte; unul greșit e ignorat. Scrierea trece prin `<nume>.tmp`: o cădere de
+// curent lasă versiunea veche sau, dacă a apucat să o șteargă, `.tmp`-ul întreg,
+// pe care citirea îl folosește și îl mută la locul lui. Niciodată unul greșit și
+// nici unul pierdut (testul `cadere` din sim/test/run.sh).
 #pragma once
 
 #include <stdbool.h>
@@ -27,6 +29,8 @@ bool sidecar_path(char *buf, size_t n, const char *root, const uint8_t id[8], co
 bool sidecar_write(const char *path, const void *data, size_t len);
 // Citește tot fișierul (cel mult `cap` octeți, cu tot cu CRC) și verifică CRC-ul
 // de la final. Întoarce lungimea fără CRC, sau -1 (și pentru un fișier mai lung).
+// Dacă fișierul lipsește, dar `<path>.tmp` are CRC-ul bun, îl citește pe acela
+// și îl redenumește în `path`.
 int sidecar_read(const char *path, void *data, size_t cap);
 
 bool pos_load(const char *root, const uint8_t id[8], layout_pos_t *pos);

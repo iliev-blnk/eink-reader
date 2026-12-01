@@ -54,7 +54,7 @@ bool sidecar_write(const char *path, const void *data, size_t len)
     return ok;
 }
 
-int sidecar_read(const char *path, void *data, size_t cap)
+static int read_checked(const char *path, void *data, size_t cap)
 {
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
@@ -65,6 +65,26 @@ int sidecar_read(const char *path, void *data, size_t cap)
     if (!whole || n < 4) return -1;
     n -= 4;
     return crc32_ok(crc32_update(0, d, n), get32(d + n)) ? (int)n : -1;
+}
+
+int sidecar_read(const char *path, void *data, size_t cap)
+{
+    int n = read_checked(path, data, cap);
+    if (n >= 0) return n;
+    // O cădere de curent între ștergerea fișierului vechi și redenumire lasă
+    // doar `.tmp`-ul, scris deja întreg: CRC-ul lui bun înseamnă că e versiunea
+    // nouă. Se mută la locul lui acum, altfel următoarea scriere l-ar trunchia
+    // și o cădere în timpul ei ar pierde tot (sim/test/crash.py).
+    char tmp[256];
+    if (snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp) return -1;
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        fclose(f);      // fișierul există, dar e stricat sau prea lung: nu e cazul de mai sus
+        return -1;
+    }
+    n = read_checked(tmp, data, cap);
+    if (n >= 0) rename(tmp, path);
+    return n;
 }
 
 bool pos_load(const char *root, const uint8_t id[8], layout_pos_t *pos)

@@ -13,6 +13,8 @@
 //                                           o pagină în mai multe fonturi, una lângă alta
 //   sim ui CARD -o DIR --keys "..."         interfața întreagă, după un scenariu de
 //                                           apăsări (sim_ui.c)
+//   sim state CARD                          ce a ținut minte cititorul pe card: cărțile
+//                                           recente, poziția și semnele fiecăreia
 //
 // Opțiunile de paginare:
 //   -f FONT          fontul textului: FONT-r.ibf, plus FONT-b/-i/-bi.ibf dacă există
@@ -40,6 +42,7 @@
 #include "pageidx.h"
 #include "png.h"
 #include "screen_bringup.h"
+#include "sidecar.h"
 
 int cmd_ui(int argc, char **argv);   // sim_ui.c
 
@@ -716,6 +719,31 @@ static int cmd_breaks(int argc, char **argv)
     return failures ? 1 : 0;
 }
 
+// Ce își amintește dispozitivul de pe card, citit cu funcțiile firmware-ului,
+// ca text: testul `cadere` compară stările de după fiecare cădere de curent.
+static int cmd_state(int argc, char **argv)
+{
+    if (argc < 2) { fprintf(stderr, "state: lipsește cardul\n"); return 2; }
+    const char *root = argv[1];
+    static recent_t r;
+    recent_load(root, &r);
+    printf("recente %u%s\n", r.count, r.reading ? ", citea prima" : "");
+    for (int i = 0; i < r.count; i++) {
+        const uint8_t *id = r.book[i].id;
+        printf("%02x%02x%02x%02x%02x%02x%02x%02x %s\n", id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7],
+               r.book[i].path);
+        layout_pos_t pos;
+        if (pos_load(root, id, &pos)) printf("  poziția %u:%u\n", (unsigned)pos.para, (unsigned)pos.byte);
+        else printf("  poziția -\n");
+        static bookmarks_t bm;
+        bm_load(root, id, &bm);
+        printf("  semne %u:", bm.count);
+        for (int k = 0; k < bm.count; k++) printf(" %u:%u", (unsigned)bm.at[k].para, (unsigned)bm.at[k].byte);
+        printf("\n");
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2 || !strcmp(argv[1], "screens")) return cmd_screens(argc - 1, argv + 1);
@@ -724,6 +752,7 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1], "breaks")) return cmd_breaks(argc - 1, argv + 1);
     if (!strcmp(argv[1], "compare")) return cmd_compare(argc - 1, argv + 1);
     if (!strcmp(argv[1], "ui")) return cmd_ui(argc - 1, argv + 1);
+    if (!strcmp(argv[1], "state")) return cmd_state(argc - 1, argv + 1);
     fprintf(stderr, "folosire: sim screens|pages|stats|breaks|compare|ui ... (vezi sim.c)\n");
     return 2;
 }

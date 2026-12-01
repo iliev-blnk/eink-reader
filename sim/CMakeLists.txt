@@ -7,7 +7,7 @@ find_package(ZLIB REQUIRED)
 set(FW ${CMAKE_CURRENT_SOURCE_DIR}/../firmware)
 set(CORE ${FW}/components/core)
 set(UI ${FW}/components/ui)
-add_executable(sim
+set(SIM_SOURCES
     sim.c
     sim_ui.c
     png.c
@@ -29,5 +29,13 @@ add_executable(sim
     ${UI}/app_reader.c
     ${UI}/app_usb.c
     ${FW}/main/screen_bringup.c)
+add_executable(sim ${SIM_SOURCES})
 target_include_directories(sim PRIVATE ${CORE}/include ${UI}/include ${UI} ${FW}/main)
 target_link_libraries(sim PRIVATE ZLIB::ZLIB)
+
+# Același simulator, cu căderea de curent simulată (crash.c, testul `cadere`).
+add_executable(sim-crash ${SIM_SOURCES} crash.c)
+target_include_directories(sim-crash PRIVATE ${CORE}/include ${UI}/include ${UI} ${FW}/main)
+target_link_libraries(sim-crash PRIVATE ZLIB::ZLIB)
+target_link_options(sim-crash PRIVATE
+    -Wl,--wrap=fopen,--wrap=fwrite,--wrap=fclose,--wrap=remove,--wrap=rename)

@@ -86,6 +86,19 @@ else
     fail=1
 fi
 
+# Proba de 4 niveluri de gri din aceeași aplicație: ÎNAPOI lung, gri închis +1,
+# gri deschis +1, MENIU. 1 + 3 × 2 + 1 cadre; gray.py verifică nuanțele.
+mkdir -p "$work/gray-card"
+if "$here/run.sh" "$work/gray-card" -o "$work/gray-emu" --hold m --keys "P n N m" \
+        2>"$work/gray-qemu.txt" \
+    && grep -q "gata: 8 cadre, 0 avertismente" "$work/gray-emu/jurnal.txt" \
+    && python3 "$here/gray.py" "$work/gray-emu" >"$work/gray.txt"; then
+    echo "ok    gri: 8 cadre, 4 nuanțe în ordine, cadrele reglate din butoane"
+else
+    echo "EȘUAT gri: vezi $work/gray-emu/jurnal.txt și $work/gray.txt"
+    fail=1
+fi
+
 # Aceeași rulare a doua oară trebuie să dea aceleași evenimente în aceeași
 # ordine. Timpii nu se compară: cele două nuclee sunt emulate pe rând, iar
 # locul în care QEMU trece de la unul la altul diferă puțin între rulări, deci

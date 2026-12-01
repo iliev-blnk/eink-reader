@@ -109,7 +109,8 @@ Pe card: cărțile `.ibv` în rădăcină sau în `/books`, fonturile în `/font
 
 Se pornește ținând MENIU apăsat în timp ce placa se alimentează sau după RST. La pornire citește cipul, flash-ul și PSRAM-ul, tensiunea bateriei și cardul SD, apoi desenează acest ecran cu o reîmprospătare completă. Simulatorul de pe PC desenează același ecran: vezi `sim/`.
 
-- **PREV / NEXT**: numără în jos / în sus și redesenează doar caseta contorului cu o reîmprospătare parțială. O apăsare lungă sare cu 10. Caseta arată cât a durat reîmprospătarea anterioară.
+- **PREV / NEXT**: numără în jos / în sus și redesenează doar caseta contorului cu o reîmprospătare parțială. O apăsare lungă pe NEXT sare cu 10. Caseta arată cât a durat reîmprospătarea anterioară.
+- **PREV ținut apăsat**: proba de 4 niveluri de gri (`epd_gray_refresh`): benzi negru, gri închis, gri deschis, alb. Aici NEXT / PREV adaugă / scot un cadru de VSL, scurt pentru gri închis și lung pentru gri deschis; ecranul arată valorile, iar jurnalul un rând `PERF,epd_gray`. MENU revine la ecranul principal. Pe panou se caută valorile la care cele patru benzi se deosebesc clar.
 - **MENU**: recitește bateria, reîncearcă cardul SD dacă a eșuat și redesenează tot cu o reîmprospătare completă.
 - **MENU ținut apăsat**: arată „Sleeping”, pune ecranul și cipul în somn adânc. Orice buton îl trezește. „Wake” de pe ecran arată apoi butonul care l-a trezit, plus un contor de porniri care supraviețuiește somnului.
 

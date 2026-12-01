@@ -24,7 +24,7 @@ O rulare de mână:
     sim/make_card.sh /tmp/card                         # corpusul și fonturile
     emu/run.sh /tmp/card -o /tmp/rulare --keys "m n n n n m n n n M n"
 
-În `/tmp/rulare` ajung cadrele `NNN.pbm`, `jurnal.txt` (ce a făcut placa, cu
+În `/tmp/rulare` ajung cadrele `NNN.pbm` (sau `NNN.pgm` după o trecere de gri), `jurnal.txt` (ce a făcut placa, cu
 timpul în ms), `uart.log` (jurnalul serial al firmware-ului) și `card.img`,
 cardul așa cum l-a lăsat firmware-ul. `emu/rdcard.py card.img DOSAR [CALE]`
 scoate fișierele de pe el (jurnalele `perf/`, pozițiile, indexurile de pagini).
@@ -56,6 +56,7 @@ Rezultatele de la 2026-11-30, firmware-ul de la acea dată (cu formatul IBV 1.0)
 | `carte` | cardul cu cele 15 cărți ale corpusului și fonturile dispozitivului: biblioteca, *Moby Dick* (indexul de 3694 de pagini se construiește pe cipul emulat), somn și trezire în carte, meniul cărții | 45 de cadre, 45 identice |
 | `perf` | jurnalul de măsurători scris de firmware pe cardul emulat, citit de `tools/perf/perf.py` | 13 întoarceri (12 automate), oprirea de baterie, somnul ușor |
 | `bringup` | aplicația de punere în funcțiune: numărătoare, redesenare, somn, trezire din buton | 9 cadre, fără avertismente |
+| `gri` | proba de 4 niveluri de gri din punerea în funcțiune, cu cadrele reglate din butoane (`gray.py`); 2026-12-01 | 8 cadre, fără avertismente, nuanțele în ordine |
 | `repetare` | același scenariu a doua oară | aceleași evenimente, aceleași cadre |
 
 Un test trece doar dacă toate cadrele sunt identice **și** jurnalul emulatorului

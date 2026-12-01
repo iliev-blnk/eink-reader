@@ -22,6 +22,12 @@ static const char *TAG = "epd";
 #define CMD_DTM1 0x10   // RAM-ul de imagine „vechi”: ce e acum pe ecran
 #define CMD_DRF 0x12    // reîmprospătarea ecranului
 #define CMD_DTM2 0x13   // RAM-ul de imagine „nou”: ce trebuie să fie pe ecran
+#define CMD_LUTC 0x20   // LUT-ul pentru VCOM
+#define CMD_LUTWW 0x21  // LUT-urile pixelilor după perechea (vechi, nou) din RAM, vezi epd_gray_refresh
+#define CMD_LUTKW 0x22
+#define CMD_LUTWK 0x23
+#define CMD_LUTKK 0x24
+#define CMD_PLL 0x30    // frecvența cadrelor: 5 Hz × (valoare + 1)
 #define CMD_CDI 0x50    // VCOM și intervalul datelor, chenarul
 #define CMD_PTL 0x90    // fereastra parțială
 #define CMD_PTIN 0x91   // intrarea în modul parțial
@@ -35,6 +41,8 @@ static const char *TAG = "epd";
 #define PSR_NORMAL 0x1f
 #define PSR_SOFT_RESET 0x1e
 #define PSR_2 0x0d
+// Ca PSR_NORMAL, dar cu REG=1: formele de undă vin din LUT-urile scrise prin 0x20..0x24.
+#define PSR_REG_LUT 0x3f
 
 // CDI: 0x97 face marginea albă (reîmprospătare completă), 0xD7 o lasă în aer
 // ca să nu pâlpâie la reîmprospătarea parțială.
@@ -53,6 +61,17 @@ static const char *TAG = "epd";
 #define TIMEOUT_FULL_MS 6000
 #define TIMEOUT_PARTIAL_MS 2000
 
+// Trecerea de gri. Un grup din LUT are 7 octeți: repetarea grupului, patru faze
+// (nivelul în biții 7:6, cadrele în 5:0) și repetările celor două stări. În
+// modul alb-negru LUT-ul VCOM și KW/WK/KK au 8 grupuri, WW are 6.
+#define PLL_50HZ 0x09
+#define LUT_LEN 56
+#define LUTWW_LEN 42
+#define LS_VSL 0x80  // nivelul VSL: împinge pixelul spre alb
+#define GRAY_DARK_DEFAULT 4
+#define GRAY_LIGHT_DEFAULT 10
+#define GRAY_FRAMES_MAX 63
+
 #define SPI_CHUNK 4092  // octeți pe tranzacție, încape în limita implicită a magistralei
 
 static struct {
@@ -62,8 +81,9 @@ static struct {
     uint8_t *scratch;  // buffer DMA pentru scrierea ferestrelor
     bool asleep;       // în somn adânc: îi trebuie un reset hardware
     bool ram_valid;    // RAM-ul „vechi” se potrivește cu ecranul, se poate face reîmprospătare parțială
+    uint8_t gray_dark, gray_light;  // cadrele de VSL pentru gri închis și gri deschis
     epd_timing_t timing;
-} s;
+} s = {.gray_dark = GRAY_DARK_DEFAULT, .gray_light = GRAY_LIGHT_DEFAULT};
 
 static uint32_t since(int64_t t0)
 {
@@ -213,16 +233,48 @@ static esp_err_t set_window(int x, int y, int w, int h)
     return cmd_data(CMD_PTL, d, sizeof d);
 }
 
+// Trimite bufferul de lucru (rândurile ferestrei, unul după altul) într-unul din RAM-urile de imagine.
+static esp_err_t send_ram(uint8_t ram, int x, int y, int w, int h)
+{
+    ESP_RETURN_ON_ERROR(cmd(CMD_PTIN), TAG, "intrarea în modul parțial");
+    ESP_RETURN_ON_ERROR(set_window(x, y, w, h), TAG, "fereastra");
+    ESP_RETURN_ON_ERROR(cmd(ram), TAG, "comanda RAM");
+    ESP_RETURN_ON_ERROR(send(true, s.scratch, (size_t)(w / 8) * h), TAG, "datele imaginii");
+    return cmd(CMD_PTOUT);
+}
+
 // Scrie o fereastră din framebuffer într-unul din RAM-urile de imagine.
 static esp_err_t write_ram(uint8_t ram, const uint8_t *fb, int x, int y, int w, int h)
 {
     const int stride = EPD_WIDTH / 8, bw = w / 8;
     for (int r = 0; r < h; r++) memcpy(s.scratch + r * bw, fb + (y + r) * stride + x / 8, bw);
-    ESP_RETURN_ON_ERROR(cmd(CMD_PTIN), TAG, "intrarea în modul parțial");
-    ESP_RETURN_ON_ERROR(set_window(x, y, w, h), TAG, "fereastra");
-    ESP_RETURN_ON_ERROR(cmd(ram), TAG, "comanda RAM");
-    ESP_RETURN_ON_ERROR(send(true, s.scratch, (size_t)bw * h), TAG, "datele imaginii");
-    return cmd(CMD_PTOUT);
+    return send_ram(ram, x, y, w, h);
+}
+
+// Reîmprospătarea completă din OTP, cu ambele RAM-uri deja scrise.
+static esp_err_t full_pass(epd_timing_t *t)
+{
+    if (s.cfg.fast_full) {
+        ESP_RETURN_ON_ERROR(cmd_byte(CMD_CCSET, 0x02), TAG, "CCSET");
+        ESP_RETURN_ON_ERROR(cmd_byte(CMD_TSSET, TSSET_FAST_FULL), TAG, "TSSET");
+    }
+    ESP_RETURN_ON_ERROR(cmd_byte(CMD_CDI, CDI_FULL), TAG, "CDI");
+    esp_err_t err = run_refresh(t, TIMEOUT_FULL_MS);
+    if (s.cfg.fast_full && err == ESP_OK) err = panel_setup();  // înapoi la temperatura senzorului
+    return err;
+}
+
+// Un LUT cu un singur grup, rulat o dată: faza 1-1 ține gray_dark cadre, faza
+// 1-2 restul până la gray_light. Toate LUT-urile au aceleași durate, doar
+// nivelurile diferă, ca fazele să rămână aliniate între pixeli și VCOM.
+static esp_err_t send_lut(uint8_t c, size_t len, uint8_t ls1, uint8_t ls2)
+{
+    uint8_t lut[LUT_LEN] = {0};
+    lut[0] = 1;
+    lut[1] = ls1 | s.gray_dark;
+    lut[2] = ls2 | (uint8_t)(s.gray_light - s.gray_dark);
+    lut[5] = 1;
+    return cmd_data(c, lut, len);
 }
 
 // ---- publice ----
@@ -294,13 +346,7 @@ esp_err_t epd_full_refresh(const uint8_t *fb)
     ESP_RETURN_ON_ERROR(write_ram(CMD_DTM2, fb, 0, 0, EPD_WIDTH, EPD_HEIGHT), TAG, "RAM-ul nou");
     t.write_us = since(w0);
 
-    if (s.cfg.fast_full) {
-        ESP_RETURN_ON_ERROR(cmd_byte(CMD_CCSET, 0x02), TAG, "CCSET");
-        ESP_RETURN_ON_ERROR(cmd_byte(CMD_TSSET, TSSET_FAST_FULL), TAG, "TSSET");
-    }
-    ESP_RETURN_ON_ERROR(cmd_byte(CMD_CDI, CDI_FULL), TAG, "CDI");
-    esp_err_t err = run_refresh(&t, TIMEOUT_FULL_MS);
-    if (s.cfg.fast_full && err == ESP_OK) err = panel_setup();  // înapoi la temperatura senzorului
+    esp_err_t err = full_pass(&t);
     s.ram_valid = err == ESP_OK;
 
     t.total_us = since(t0);
@@ -352,6 +398,82 @@ esp_err_t epd_partial_refresh(const uint8_t *fb, int x, int y, int w, int h)
     }
     s.ram_valid = err == ESP_OK;
 
+    t.total_us = since(t0);
+    s.timing = t;
+    return err;
+}
+
+void epd_gray_frames(int dark, int light)
+{
+    if (dark < 1) dark = 1;
+    if (dark > GRAY_FRAMES_MAX) dark = GRAY_FRAMES_MAX;
+    if (light < dark) light = dark;
+    if (light > GRAY_FRAMES_MAX) light = GRAY_FRAMES_MAX;
+    s.gray_dark = dark;
+    s.gray_light = light;
+}
+
+void epd_gray_get_frames(int *dark, int *light)
+{
+    *dark = s.gray_dark;
+    *light = s.gray_light;
+}
+
+// Metoda în două treceri (ideea, nu codul, vine din Papyrix, MIT): întâi o
+// reîmprospătare completă obișnuită desenează în negru tot ce nu e alb, apoi o
+// trecere scurtă cu LUT-uri din registre dă pixelilor gri câteva cadre de VSL,
+// care îi împinge spre alb. Gri închis primește gray_dark cadre, gri deschis
+// gray_light.
+//
+// Perechea (vechi, nou) din RAM alege LUT-ul (CDI cu DDX=01): DTM1 primește
+// planul lo, DTM2 planul hi, deci nivelul 0 cade pe KK, 1 pe WK, 2 pe KW, 3 pe
+// WW. KK și WW țin pixelul pe 0 V, VCOM stă pe VCOM_DC.
+//
+// Neverificat pe panou: dacă repetarea 1 înseamnă o rulare sau două și câte
+// cadre dau nuanțe care se deosebesc. De asta cadrele se reglează din
+// epd_gray_frames (aplicația de punere în funcțiune le schimbă din butoane).
+esp_err_t epd_gray_refresh(const uint8_t *hi, const uint8_t *lo)
+{
+    int64_t t0 = esp_timer_get_time();
+    epd_timing_t t = {.full = true, .w = EPD_WIDTH, .h = EPD_HEIGHT};
+    if (s.asleep) ESP_RETURN_ON_ERROR(panel_setup(), TAG, "trezirea");
+
+    // Trecerea 1: alb doar unde ambele planuri sunt 1.
+    int64_t w0 = esp_timer_get_time();
+    for (int i = 0; i < EPD_FB_SIZE; i++) s.scratch[i] = hi[i] & lo[i];
+    ESP_RETURN_ON_ERROR(send_ram(CMD_DTM1, 0, 0, EPD_WIDTH, EPD_HEIGHT), TAG, "RAM-ul vechi");
+    ESP_RETURN_ON_ERROR(send_ram(CMD_DTM2, 0, 0, EPD_WIDTH, EPD_HEIGHT), TAG, "RAM-ul nou");
+    t.write_us = since(w0);
+    s.ram_valid = false;
+    esp_err_t err = full_pass(&t);
+    if (err != ESP_OK) return err;
+    uint32_t refresh_us = t.refresh_us, on_us = t.power_on_us, off_us = t.power_off_us;
+
+    // Trecerea 2: planurile în RAM-uri, apoi LUT-urile din registre.
+    w0 = esp_timer_get_time();
+    memcpy(s.scratch, lo, EPD_FB_SIZE);
+    ESP_RETURN_ON_ERROR(send_ram(CMD_DTM1, 0, 0, EPD_WIDTH, EPD_HEIGHT), TAG, "planul lo");
+    memcpy(s.scratch, hi, EPD_FB_SIZE);
+    ESP_RETURN_ON_ERROR(send_ram(CMD_DTM2, 0, 0, EPD_WIDTH, EPD_HEIGHT), TAG, "planul hi");
+    t.write_us += since(w0);
+
+    ESP_RETURN_ON_ERROR(cmd_data(CMD_PSR, (const uint8_t[]){PSR_REG_LUT, PSR_2}, 2), TAG, "PSR");
+    ESP_RETURN_ON_ERROR(cmd_byte(CMD_PLL, PLL_50HZ), TAG, "PLL");
+    ESP_RETURN_ON_ERROR(send_lut(CMD_LUTC, LUT_LEN, 0, 0), TAG, "LUTC");
+    ESP_RETURN_ON_ERROR(send_lut(CMD_LUTWW, LUTWW_LEN, 0, 0), TAG, "LUTWW");
+    ESP_RETURN_ON_ERROR(send_lut(CMD_LUTKW, LUT_LEN, LS_VSL, LS_VSL), TAG, "LUTKW");
+    ESP_RETURN_ON_ERROR(send_lut(CMD_LUTWK, LUT_LEN, LS_VSL, 0), TAG, "LUTWK");
+    ESP_RETURN_ON_ERROR(send_lut(CMD_LUTKK, LUT_LEN, 0, 0), TAG, "LUTKK");
+    ESP_RETURN_ON_ERROR(cmd_byte(CMD_CDI, CDI_PARTIAL), TAG, "CDI");
+    err = run_refresh(&t, TIMEOUT_FULL_MS);
+    // Resetul software readuce PSR pe OTP și uită LUT-urile; RAM-urile țin
+    // planurile, nu ecranul, deci următoarea actualizare e completă.
+    esp_err_t setup = panel_setup();
+    if (err == ESP_OK) err = setup;
+
+    t.refresh_us += refresh_us;
+    t.power_on_us += on_us;
+    t.power_off_us += off_us;
     t.total_us = since(t0);
     s.timing = t;
     return err;

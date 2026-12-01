@@ -24,6 +24,12 @@ Materialul brut pentru redactarea lucrării de diplomă despre cititorul e-ink.
 
 ## Jurnal
 
+### 2026-12-01: 4 niveluri de gri în driverul panoului (FW-2)
+- Ce e: `epd_gray_refresh(hi, lo)` primește două planuri de 1 bit (nivelul = hi·2 + lo). Întâi o reîmprospătare completă din OTP desenează în negru tot ce nu e alb. Apoi PSR cu REG=1, PLL la 50 Hz și cinci LUT-uri scrise în registre: DTM1 = lo, DTM2 = hi, deci perechea (vechi, nou) alege KK, WK, KW sau WW. WK (gri închis) primește 4 cadre de VSL, KW (gri deschis) 10. La final, resetul software readuce panoul pe OTP. Ideea celor două treceri vine din Papyrix (MIT); așezarea octeților e cea din fișa UC8253 (grupuri de 7 octeți), nu cea din Papyrix, care e pentru alt controler.
+- Punerea în funcțiune: ÎNAPOI lung arată proba (patru benzi), ÎNAINTE/ÎNAPOI adaugă/scot un cadru (scurt: gri închis, lung: gri deschis), MENIU revine. Rând `PERF,epd_gray`. Simulatorul scrie proba ca `gray.png` (PNG pe 2 biți).
+- Emulatorul: modelul UC8253 știe PSR REG, PLL, LUT-urile 0x20–0x24 (cu numărul de octeți verificat) și scrie PGM când rămân nuanțe. Verificarea nouă `gri` din `emu/test.sh` (`emu/gray.py`): 8 cadre, fără avertismente, nuanțele în ordine, fiecare cadru în plus luminează doar banda lui. `emu/test.sh` 7/7, `sim/test/run.sh` trece, ambele variante de firmware compilează fără avertismente.
+- Ce nu se știe fără panou: dacă repetarea 1 înseamnă o rulare sau două, ce tensiuni VSH/VSL folosește modul din registre (implicit ±15 V), câte cadre dau nuanțe distincte. Nimic din asta n-a rulat pe hardware.
+
 ### 2026-11-30: emulatorul, nucleele rulate în felii scurte
 - Ce era: `auto` și `perf` din `emu/test.sh` aveau o întoarcere automată în plus. După ce panoul se oprea, cipul se trezea din somnul ușor la fiecare milisecundă, timp de 27 de secunde (~27.600 de treziri), iar întoarcerea de la 107 s venea la 129 s.
 - Cauza: QEMU, cu `-icount`, rulează cele două nuclee pe rând, fiecare câte o felie cât jumătate din timpul până la următorul temporizator. Nucleul 1, care adormea cipul, elibera și relua în aceeași felie spinlock-ul gestionării energiei. Nucleul 0 îl aștepta cu întreruperile mascate (nivelul 3), deci nu ajungea la întreruperea GPIO a lui BUSY. `wait_idle` nu dezarma trezirea pe nivel, iar cipul se trezea iar și iar. Găsit cu starea procesoarelor (INTSET, INTENABLE, PS, EPC4) scrisă la fiecare trezire. Pe cip nucleele merg deodată, așa că nu e o greșeală a firmware-ului.

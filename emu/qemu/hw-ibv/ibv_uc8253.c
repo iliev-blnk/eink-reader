@@ -10,8 +10,17 @@
  * „vechi” diferă de cel „nou”. Dacă firmware-ul lasă „vechiul” în urmă,
  * imaginea de aici rămâne cu urme, exact ca pe panoul adevărat.
  *
+ * Cu PSR REG=1 formele de undă vin din LUT-urile scrise de firmware (0x20..0x24).
+ * Modelul alege LUT-ul fiecărui pixel după perechea (vechi, nou) din RAM, ca
+ * în tabelul CDI, și numără cadrele nete de VSL (spre alb) minus VSH (spre
+ * negru). Fiecare cadru mișcă pixelul cu o fracțiune fixă din drumul negru-alb;
+ * dacă rămân nuanțe intermediare, cadrul se scrie ca PGM în loc de PBM.
+ * Valoarea fracțiunii e o presupunere: arată ordinea nuanțelor, nu tonul lor.
+ *
  * Ce nu se poate afla fără panou și e presupus aici: resetul software nu
- * șterge RAM-urile; resetul hardware și somnul adânc le fac de nefolosit.
+ * șterge RAM-urile, dar readuce PSR, PLL și LUT-urile la valorile implicite;
+ * resetul hardware și somnul adânc fac RAM-urile de nefolosit; o repetare 0
+ * înseamnă tot o rulare.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -31,6 +40,12 @@
 #define CMD_DTM1 0x10
 #define CMD_DRF 0x12
 #define CMD_DTM2 0x13
+#define CMD_LUTC 0x20
+#define CMD_LUTWW 0x21
+#define CMD_LUTKW 0x22
+#define CMD_LUTWK 0x23
+#define CMD_LUTKK 0x24
+#define CMD_PLL 0x30
 #define CMD_CDI 0x50
 #define CMD_PTL 0x90
 #define CMD_PTIN 0x91
@@ -41,6 +56,14 @@
 
 #define CDI_DEFAULT 0xD7
 #define CDI_DDX0 0x10    /* 1 în RAM înseamnă alb */
+#define PSR_REG 0x20     /* LUT-urile din registre în loc de OTP */
+#define PSR_KW 0x10      /* modul alb-negru: 6 grupuri în LUT-urile pixelilor */
+
+#define LUT_COUNT 5      /* VCOM, WW, KW, WK, KK, în ordinea comenzilor */
+#define LUT_MAX 56
+#define LUT_GROUP 7
+#define PLL_DEFAULT 0x06
+#define GRAY_STEP 13     /* din 255: ~20 de cadre de VSL duc un pixel din negru în alb */
 
 /* Timpii BUSY, în microsecunde. */
 #define T_RESET_US 1000
@@ -63,12 +86,16 @@ typedef struct IbvUc8253State {
     int rx0, ry0, rx1, ry1;       /* zona reîmprospătării în curs */
     int64_t refresh_us;
     uint32_t cmd, n;              /* comanda curentă și câți octeți de date a primit */
-    uint8_t cdi, ts;
+    uint8_t cdi, ts, psr, pll;
+    uint8_t lut[LUT_COUNT][LUT_MAX];
+    bool lut_set[LUT_COUNT];
+    bool gray;                    /* level[] ține nuanțe intermediare */
     uint8_t ptl[7];
     int wx0, wy0, wx1, wy1;       /* fereastra parțială, cu marginile incluse */
 
     uint8_t ram_old[FB_SIZE], ram_new[FB_SIZE];
     uint8_t shown[FB_SIZE];       /* ce e pe ecran; bitul 1 = alb */
+    uint8_t level[IBV_EPD_WIDTH * IBV_EPD_HEIGHT];    /* după o trecere din registre: 0 negru, 255 alb */
     int frames;
 } IbvUc8253State;
 
@@ -84,6 +111,9 @@ static void go_busy(IbvUc8253State *s, int64_t us)
 static void chip_reset(IbvUc8253State *s, bool hard)
 {
     s->cdi = CDI_DEFAULT;
+    s->psr = 0x0f;
+    s->pll = PLL_DEFAULT;
+    memset(s->lut_set, 0, sizeof s->lut_set);
     s->ts_fix = false;
     s->partial = false;
     s->power_on = false;
@@ -105,24 +135,90 @@ static void dump_frame(IbvUc8253State *s)
     if (!ibv_out_dir()) {
         return;
     }
-    path = g_strdup_printf("%s/%03d.pbm", ibv_out_dir(), s->frames);
+    path = g_strdup_printf("%s/%03d.%s", ibv_out_dir(), s->frames, s->gray ? "pgm" : "pbm");
     f = fopen(path, "wb");
     if (!f) {
         ibv_warn("nu pot scrie %s", path);
         return;
     }
-    fprintf(f, "P4\n%d %d\n", IBV_EPD_WIDTH, IBV_EPD_HEIGHT);
-    for (int i = 0; i < FB_SIZE; i++) {
-        fputc(~s->shown[i] & 0xff, f);    /* în PBM 1 e negru */
+    if (s->gray) {
+        fprintf(f, "P5\n%d %d\n255\n", IBV_EPD_WIDTH, IBV_EPD_HEIGHT);
+        fwrite(s->level, 1, sizeof s->level, f);
+    } else {
+        fprintf(f, "P4\n%d %d\n", IBV_EPD_WIDTH, IBV_EPD_HEIGHT);
+        for (int i = 0; i < FB_SIZE; i++) {
+            fputc(~s->shown[i] & 0xff, f);    /* în PBM 1 e negru */
+        }
     }
     fclose(f);
+}
+
+/*
+ * Cadrele nete spre alb ale unui LUT de pixel: VSL (10) adaugă, VSH (01)
+ * scade, 0 V și VDHR nu mișcă nimic aici.
+ */
+static int lut_drive(const uint8_t *lut, int groups)
+{
+    int net = 0;
+
+    for (int g = 0; g < groups; g++) {
+        const uint8_t *p = lut + g * LUT_GROUP;
+        int rep = MAX(p[0], 1), sum = 0;
+
+        for (int ph = 0; ph < 4; ph++) {
+            int ls = p[1 + ph] >> 6, n = p[1 + ph] & 0x3f;
+            int sign = ls == 2 ? 1 : ls == 1 ? -1 : 0;
+
+            sum += sign * n * MAX(p[ph < 2 ? 5 : 6], 1);
+        }
+        net += rep * sum;
+    }
+    return net;
+}
+
+/* Faza din registre: fiecare pixel își ia LUT-ul după (vechi, nou) și DDX. */
+static void finish_reg_refresh(IbvUc8253State *s)
+{
+    int groups = s->psr & PSR_KW ? 6 : 8, drive[4];
+    bool ddx0 = s->cdi & CDI_DDX0;
+
+    /* Indexul e nou << 1 | vechi; cu DDX=01: 00 KK, 01 WK, 10 KW, 11 WW. */
+    static const int ddx1[4] = {4, 3, 2, 1}, ddx0_0[4] = {1, 2, 3, 4};
+    for (int k = 0; k < 4; k++) {
+        int l = ddx0 ? ddx1[k] : ddx0_0[k];
+
+        drive[k] = lut_drive(s->lut[l], l == 1 ? MIN(groups, 6) : groups);
+    }
+    if (!s->gray) {
+        for (int i = 0; i < IBV_EPD_WIDTH * IBV_EPD_HEIGHT; i++) {
+            s->level[i] = s->shown[i / 8] >> (7 - i % 8) & 1 ? 255 : 0;
+        }
+    }
+    for (int y = s->ry0; y <= s->ry1; y++) {
+        for (int x = s->rx0; x <= s->rx1; x++) {
+            int i = y * STRIDE + x / 8, bit = 7 - x % 8, p = y * IBV_EPD_WIDTH + x;
+            int k = (s->ram_new[i] >> bit & 1) << 1 | (s->ram_old[i] >> bit & 1);
+            int v = s->level[p] + drive[k] * GRAY_STEP;
+
+            s->level[p] = v < 0 ? 0 : v > 255 ? 255 : v;
+        }
+    }
+    s->gray = false;
+    for (int p = 0; p < IBV_EPD_WIDTH * IBV_EPD_HEIGHT; p++) {
+        int i = p / 8, bit = 7 - p % 8;
+
+        s->shown[i] = (s->shown[i] & ~(1 << bit)) | (s->level[p] >= 128) << bit;
+        s->gray |= s->level[p] != 0 && s->level[p] != 255;
+    }
 }
 
 static void finish_refresh(IbvUc8253State *s)
 {
     uint8_t flip = s->cdi & CDI_DDX0 ? 0 : 0xff;
+    bool reg = s->psr & PSR_REG;
 
-    for (int y = s->ry0; y <= s->ry1; y++) {
+    /* Forma de undă din OTP readuce pixelii la alb sau negru curat (modelul o face pe tot ecranul). */
+    for (int y = s->ry0; !reg && y <= s->ry1; y++) {
         for (int bx = s->rx0 / 8; bx <= s->rx1 / 8; bx++) {
             int i = y * STRIDE + bx;
             uint8_t want = s->ram_new[i] ^ flip;
@@ -136,10 +232,16 @@ static void finish_refresh(IbvUc8253State *s)
             }
         }
     }
+    if (reg) {
+        finish_reg_refresh(s);
+    } else {
+        s->gray = false;
+    }
     s->frames++;    /* numerotate de la 001, ca la simulator */
     dump_frame(s);
     ibv_journal("panou: cadrul %03d, %s, zona %d,%d %dx%d, %" PRId64 " ms", s->frames,
-                s->refresh_diff ? "parțial" : s->refresh_us == T_FAST_FULL_US ? "complet rapid" : "complet",
+                reg ? (s->gray ? "LUT din registre, gri" : "LUT din registre")
+                : s->refresh_diff ? "parțial" : s->refresh_us == T_FAST_FULL_US ? "complet rapid" : "complet",
                 s->rx0, s->ry0, s->rx1 - s->rx0 + 1, s->ry1 - s->ry0 + 1, s->refresh_us / 1000);
     s->refreshing = false;
 }
@@ -167,6 +269,28 @@ static void start_refresh(IbvUc8253State *s)
     s->refresh_diff = s->ts_fix && s->ts == TS_PARTIAL;
     s->refresh_us = s->refresh_diff ? T_PARTIAL_US
                     : s->ts_fix && s->ts == TS_FAST_FULL ? T_FAST_FULL_US : T_FULL_US;
+    if (s->psr & PSR_REG) {
+        /* Durata e cea mai lungă dintre LUT-uri, la 5 Hz × (PLL + 1). */
+        int64_t frames = 0;
+
+        for (int l = 0; l < LUT_COUNT; l++) {
+            int64_t n = 0;
+
+            if (!s->lut_set[l]) {
+                ibv_warn("panou: DRF cu LUT din registre, dar LUT-ul 0x%02x n-a fost scris", CMD_LUTC + l);
+                continue;
+            }
+            for (int g = 0; g < (l == 1 ? 6 : 8); g++) {
+                const uint8_t *p = s->lut[l] + g * LUT_GROUP;
+
+                n += MAX(p[0], 1) * ((p[1] & 0x3f) * MAX(p[5], 1) + (p[2] & 0x3f) * MAX(p[5], 1) +
+                                     (p[3] & 0x3f) * MAX(p[6], 1) + (p[4] & 0x3f) * MAX(p[6], 1));
+            }
+            frames = MAX(frames, n);
+        }
+        s->refresh_diff = false;
+        s->refresh_us = frames * 1000000 / (5 * (s->pll + 1));
+    }
     if (s->partial) {
         s->rx0 = s->wx0;
         s->ry0 = s->wy0;
@@ -196,6 +320,16 @@ static void end_command(IbvUc8253State *s)
         } else if (whole) {
             *(s->cmd == CMD_DTM1 ? &s->old_valid : &s->new_valid) = true;
         }
+    } else if (s->cmd >= CMD_LUTC && s->cmd <= CMD_LUTKK) {
+        uint32_t want = s->cmd == CMD_LUTWW ? 42 : 56;
+
+        if (s->n != want) {
+            ibv_warn("panou: LUT-ul 0x%02x a primit %u octeți în loc de %u", s->cmd, s->n, want);
+        } else {
+            s->lut_set[s->cmd - CMD_LUTC] = true;
+        }
+    } else if (s->cmd == CMD_PLL && s->n != 1) {
+        ibv_warn("panou: PLL cu %u octeți în loc de 1", s->n);
     } else if (s->cmd == CMD_PTL && s->n != 7) {
         ibv_warn("panou: PTL cu %u octeți în loc de 7", s->n);
     } else if (s->cmd == CMD_DSLP && !s->deep_sleep) {
@@ -245,6 +379,15 @@ static void command(IbvUc8253State *s, uint8_t c)
     case CMD_PTL:
     case CMD_CCSET:
     case CMD_TSSET:
+    case CMD_PLL:
+        break;
+    case CMD_LUTC:
+    case CMD_LUTWW:
+    case CMD_LUTKW:
+    case CMD_LUTWK:
+    case CMD_LUTKK:
+        s->lut_set[c - CMD_LUTC] = false;
+        memset(s->lut[c - CMD_LUTC], 0, LUT_MAX);
         break;
     default:
         ibv_warn("panou: comanda 0x%02x nu e în model", c);
@@ -271,6 +414,8 @@ static void data(IbvUc8253State *s, uint8_t d)
         if (s->n == 0 && !(d & 1)) {
             chip_reset(s, false);
             go_busy(s, T_RESET_US);
+        } else if (s->n == 0) {
+            s->psr = d;
         }
         break;
     case CMD_DSLP:
@@ -317,6 +462,20 @@ static void data(IbvUc8253State *s, uint8_t d)
     case CMD_TSSET:
         if (s->n == 0) {
             s->ts = d;
+        }
+        break;
+    case CMD_PLL:
+        if (s->n == 0) {
+            s->pll = d;
+        }
+        break;
+    case CMD_LUTC:
+    case CMD_LUTWW:
+    case CMD_LUTKW:
+    case CMD_LUTWK:
+    case CMD_LUTKK:
+        if (s->n < LUT_MAX) {
+            s->lut[s->cmd - CMD_LUTC][s->n] = d;
         }
         break;
     }

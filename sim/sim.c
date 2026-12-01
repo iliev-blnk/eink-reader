@@ -290,7 +290,13 @@ static int cmd_screens(int argc, char **argv)
     screen_sleep_draw(&g);
     snprintf(path, sizeof path, "%s/sleep.png", outdir);
     if (png_write(&g, path)) return 1;
-    printf("s-au scris %s/{bringup,bringup-long,sleep}.png\n", outdir);
+    static uint8_t lo_buf[GFX_BUF_SIZE(W, H)];
+    gfx_t lo;
+    gfx_init(&lo, lo_buf, W, H);
+    screen_gray_draw(&g, &lo, 4, 10);
+    snprintf(path, sizeof path, "%s/gray.png", outdir);
+    if (png_write_gray2(&g, &lo, path)) return 1;
+    printf("s-au scris %s/{bringup,bringup-long,sleep,gray}.png\n", outdir);
     return 0;
 }
 

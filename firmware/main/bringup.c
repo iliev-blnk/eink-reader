@@ -1,8 +1,9 @@
 // Aplicația de punere în funcțiune din Faza 0, pornită ținând MENIU apăsat la o
 // pornire la rece (main.c). Verifică o dată fiecare parte a prototipului și arată
 // rezultatul pe panou: cipul și memoria, cardul SD, ADC-ul bateriei, butoanele
-// cu reîmprospătare parțială și somnul adânc cu trezire din buton. Timpii de
-// reîmprospătare merg în jurnalul serial ca rânduri PERF pentru experimentul E1.
+// cu reîmprospătare parțială, proba de 4 niveluri de gri și somnul adânc cu
+// trezire din buton. Timpii de reîmprospătare merg în jurnalul serial ca rânduri
+// PERF pentru experimentul E1.
 #include <dirent.h>
 #include <inttypes.h>
 #include <stdio.h>
@@ -41,7 +42,8 @@ static RTC_DATA_ATTR uint32_t s_boot_count;
 static RTC_DATA_ATTR bool s_slept;
 
 static uint8_t s_fb[EPD_FB_SIZE];
-static gfx_t s_gfx;
+static uint8_t s_fb_lo[EPD_FB_SIZE];  // al doilea plan al probei de gri
+static gfx_t s_gfx, s_gfx_lo;
 static bool s_epd_ok;
 static bool s_sd_ok;
 
@@ -213,6 +215,43 @@ static void draw_all(void)
     show_full();
 }
 
+// Proba de gri, cu cadrele curente ale driverului. Ecranul principal o suprascrie
+// la ieșire printr-o reîmprospătare completă.
+static void draw_gray(void)
+{
+    int dark, light;
+    epd_gray_get_frames(&dark, &light);
+    screen_gray_draw(&s_gfx, &s_gfx_lo, dark, light);
+    gfx_rect_t r;
+    gfx_take_dirty(&s_gfx, &r);
+    gfx_take_dirty(&s_gfx_lo, &r);
+    if (!s_epd_ok) return;
+    esp_err_t err = epd_gray_refresh(s_fb, s_fb_lo);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "proba de gri a eșuat: %s", esp_err_to_name(err));
+        return;
+    }
+    const epd_timing_t *t = epd_last_timing();
+    printf("PERF,epd_gray,dark=%d,light=%d,write_us=%" PRIu32 ",on_us=%" PRIu32 ",refresh_us=%" PRIu32
+           ",off_us=%" PRIu32 ",total_us=%" PRIu32 "\n",
+           dark, light, t->write_us, t->power_on_us, t->refresh_us, t->power_off_us, t->total_us);
+    snprintf(s_timing, sizeof s_timing, "ultima: gri %" PRIu32 " ms", t->total_us / 1000);
+}
+
+// În proba de gri: ÎNAINTE adaugă un cadru, ÎNAPOI scoate unul; scurt pentru gri
+// închis, lung pentru gri deschis. Întoarce false la MENIU.
+static bool gray_button(const button_event_t *ev)
+{
+    if (ev->button == BUTTON_MENU) return false;
+    int dark, light, step = ev->button == BUTTON_NEXT ? 1 : -1;
+    epd_gray_get_frames(&dark, &light);
+    if (ev->press == PRESS_LONG) light += step;
+    else dark += step;
+    epd_gray_frames(dark, light);
+    draw_gray();
+    return true;
+}
+
 // ---- somnul ----
 
 static void go_to_sleep(void)
@@ -288,14 +327,30 @@ void bringup_run(void)
              s_wake);
 
     gfx_init(&s_gfx, s_fb, EPD_WIDTH, EPD_HEIGHT);
+    gfx_init(&s_gfx_lo, s_fb_lo, EPD_WIDTH, EPD_HEIGHT);
     draw_all();
-    ESP_LOGI(TAG, "gata: ÎNAPOI/ÎNAINTE numără (lung = 10), MENIU redesenează, MENIU lung adoarme");
+    ESP_LOGI(TAG, "gata: ÎNAPOI/ÎNAINTE numără (ÎNAINTE lung = 10), ÎNAPOI lung arată proba de gri, "
+                  "MENIU redesenează, MENIU lung adoarme");
 
+    bool gray = false;
     for (;;) {
         button_event_t ev;
         if (!buttons_wait(&ev, portMAX_DELAY)) continue;
         bool hold = ev.press == PRESS_LONG;
         ESP_LOGI(TAG, "%s %s", button_name(ev.button), hold ? "lung" : "scurt");
+
+        if (gray) {
+            if (gray_button(&ev)) continue;
+            gray = false;
+            snprintf(s_button, sizeof s_button, "MENIU");
+            draw_all();
+            continue;
+        }
+        if (ev.button == BUTTON_PREV && hold) {
+            gray = true;
+            draw_gray();
+            continue;
+        }
 
         if (ev.button == BUTTON_MENU) {
             if (hold) go_to_sleep();  // nu se întoarce
@@ -307,7 +362,7 @@ void bringup_run(void)
             continue;
         }
 
-        int step = hold ? 10 : 1;
+        int step = hold ? 10 : 1;  // doar ÎNAINTE: ÎNAPOI lung e proba de gri
         s_info.counter += ev.button == BUTTON_NEXT ? step : -step;
         snprintf(s_button, sizeof s_button, "%s%s", button_name(ev.button), hold ? " lung" : "");
         screen_bringup_draw_counter(&s_gfx, &s_info);

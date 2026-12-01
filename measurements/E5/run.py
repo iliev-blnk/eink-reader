@@ -42,7 +42,7 @@ TIMING_RUNS = 3
 def measure(data: bytes) -> dict:
     p = ibv.validate(data)
     sec = {k: v[1] for k, v in p.sections.items()}
-    small_end = max(off + length for k, (off, length, _c) in p.sections.items() if k not in ("TEXT", "COVR"))
+    small_end = max(off + length for k, (off, length, _c) in p.sections.items() if k not in ("TEXT", "COVR", "COVG"))
     raw = [b.raw_len for b in p.blocks]
     stored = [b.stored_len for b in p.blocks]
     plain = sum(len(r.text.replace(ibv.SHY, "").encode()) for r in p.records())
@@ -50,7 +50,7 @@ def measure(data: bytes) -> dict:
         "fisier": len(data),
         "antet_director": 44 + 16 * len(p.sections),
         "meta": sec.get("META", 0), "toc": sec.get("TOC ", 0), "blks": sec.get("BLKS", 0),
-        "covr": sec.get("COVR", 0), "text": sec.get("TEXT", 0),
+        "covr": sec.get("COVR", 0), "covg": sec.get("COVG", 0), "text": sec.get("TEXT", 0),
         "text_brut": sum(raw), "text_simplu": plain, "text_cu_cratime": p.text_bytes,
         "deschidere": small_end,
         "blocuri": len(p.blocks),

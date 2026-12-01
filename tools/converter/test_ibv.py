@@ -49,6 +49,63 @@ class RoundTrip(unittest.TestCase):
         b.cover = Cover(10, 3, bytes([0xFF, 0xC0, 0x00, 0x00, 0xAA, 0x80]))
         p = ibv.validate(ibv.write(b))
         self.assertEqual(p.cover, b.cover)
+        self.assertEqual(p.version, (1, 0))      # fără COVG scriitorul rămâne la 1.0
+
+    def gray_book(self):
+        b = sample()
+        b.cover = Cover(10, 3, bytes([0xFF, 0xC0, 0x00, 0x00, 0xAA, 0x80]),
+                        bytes([0xFF, 0xC0, 0x0F, 0x00, 0xAA, 0x80, 0xF0, 0x40, 0x00, 0x00, 0x55, 0x00]))
+        return b
+
+    def test_gray_cover(self):
+        b = self.gray_book()
+        data = ibv.write(b)
+        p = ibv.validate(data)
+        self.assertEqual(p.cover, b.cover)
+        self.assertEqual(p.version, (1, 1))
+        self.assertIn("COVG", p.sections)
+        # un cititor 1.0 sare COVG: fără ea rămâne aceeași carte, cu coperta alb-negru
+        b.cover.gray = None
+        self.assertEqual(ibv.validate(ibv.write(b)).cover, b.cover)
+
+    def test_gray_cover_rules(self):
+        def broken(change):
+            b = self.gray_book()
+            change(b.cover)
+            return b
+        with self.assertRaises(FormatError):       # un plan lipsă
+            ibv.write(broken(lambda c: setattr(c, "gray", c.gray[:6])))
+        # COVG fără COVR, cu altă mărime sau într-un fișier 1.0: refuzate la citire
+        data = ibv.write(self.gray_book())
+        p = ibv.parse(data)
+        secs = {t: data[o:o + n] for t, (o, n, _) in p.sections.items()}
+        def rebuild(secs, minor=1):
+            order = list(secs)
+            off = ibv.HEADER_SIZE + ibv.DIR_ENTRY_SIZE * len(order)
+            offs = {}
+            for t in order:
+                offs[t] = off
+                off += len(secs[t])
+            delta = offs["TEXT"] - p.sections["TEXT"][0]
+            blks = bytearray(secs["BLKS"])
+            for i in range(len(p.blocks)):
+                e = 4 + i * ibv.BLOCK_ENTRY_SIZE
+                struct.pack_into("<I", blks, e, struct.unpack_from("<I", blks, e)[0] + delta)
+            secs = dict(secs, BLKS=bytes(blks))
+            d = b"".join(struct.pack("<4sIII", t.encode(), offs[t], len(secs[t]), ibv.crc32(secs[t])) for t in order)
+            head = bytearray(data[:44])
+            head[9] = minor
+            struct.pack_into("<HI", head, 32, len(order), 0)
+            struct.pack_into("<I", head, 36, ibv.crc32(d))
+            struct.pack_into("<I", head, 40, ibv.crc32(bytes(head[:40])))
+            return bytes(head) + d + b"".join(secs[t] for t in order)
+        ibv.validate(rebuild(secs))                 # refacerea însăși e corectă
+        no_covr = {t: v for t, v in secs.items() if t != "COVR"}
+        wider = dict(secs, COVG=struct.pack("<HHBBI", 16, 3, 0, 0, 12) + bytes(12))
+        for name, d in (("fără COVR", rebuild(no_covr)), ("altă mărime", rebuild(wider)),
+                        ("versiunea 1.0", rebuild(secs, minor=0))):
+            with self.subTest(name), self.assertRaises(FormatError):
+                ibv.validate(d)
 
     def test_small_blocks_respect_whole_records(self):
         p = ibv.validate(ibv.write(sample(), block_target=20))

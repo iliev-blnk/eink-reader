@@ -49,6 +49,7 @@ offset 0   ┌──────────────────────
            │ TOC    cuprins              │  opțional
            │ BLKS   indexul blocurilor   │  câte o intrare de 24 B pe bloc de text
            │ COVR   coperta              │  opțional
+           │ COVG   coperta în gri       │  opțional, de la 1.1
            │ TEXT   blocurile de text    │  conținutul, bloc după bloc
            └─────────────────────────────┘
 ```
@@ -61,7 +62,7 @@ Dispozitivul găsește secțiunile doar prin director și nu presupune niciodat�
 |---:|---:|---|---|
 | 0 | 8 | `magic` | `89 49 42 56 0D 0A 1A 0A` = `\x89IBV\r\n\x1a\n` |
 | 8 | 1 | `version_major` | 1 |
-| 9 | 1 | `version_minor` | 0 |
+| 9 | 1 | `version_minor` | 0, sau 1 dacă fișierul are `COVG` (secțiunea 8) |
 | 10 | 2 | `header_size` | 44. Directorul începe aici. Versiunile viitoare pot mări antetul; cititoarele sar ce nu cunosc. |
 | 12 | 4 | `flags` | 0. Rezervat. |
 | 16 | 8 | `book_id` | primii 8 octeți din SHA-256 peste conținutul META, apoi fiecare înregistrare codificată, în ordine (vezi 3.7) |
@@ -84,7 +85,7 @@ Codul magic e împrumutat de la PNG. Primul octet non-ASCII înseamnă că fiși
 | 12 | 4 | `crc32` al octeților secțiunii |
 
 Reguli:
-- Secțiuni obligatorii: `META`, `BLKS`, `TEXT`. Opționale: `TOC `, `COVR`.
+- Secțiuni obligatorii: `META`, `BLKS`, `TEXT`. Opționale: `TOC `, `COVR` și, de la 1.1, `COVG`.
 - O etichetă apare cel mult o dată. **Cititoarele sar etichetele pe care nu le cunosc**, deci un convertor mai nou poate adăuga secțiuni fără să strice firmware-ul mai vechi. Numărul lor nu e limitat: firmware-ul citește directorul pe bucăți și ține doar etichetele cunoscute.
 - Dispozitivul verifică CRC-ul fiecărei secțiuni când o citește. CRC-ul lui `TEXT` acoperă tot conținutul, deci îl verifică doar validatorul. Dispozitivul verifică în schimb CRC-ul propriu al fiecărui bloc când îl decodează.
 
@@ -212,6 +213,20 @@ bitmap (stocat sau DEFLATE)
 ```
 
 `method` e 0 sau 1; la 0 urmează exact `raw_len` octeți. Bitmapul e de 1 bpp, pe rânduri, cu rândurile completate la octeți întregi, MSB = pixelul cel mai din stânga, **bitul 1 = alb**. Asta e așezarea memoriei panoului UC8253 și a framebufferului `gfx_t` din firmware, deci o copertă pe tot ecranul se copiază direct pe panou. Convertorul scalează imaginea și aplică dithering (Floyd–Steinberg, CONV-6).
+
+### 3.9 `COVG`: coperta în 4 niveluri de gri (opțională, 1.1)
+
+```
+u16 width, u16 height      aceleași ca la COVR
+u8  method                 0 = stocat, 1 = DEFLATE
+u8  reserved = 0
+u32 raw_len                = 2 × ceil(width / 8) × height
+planul hi, apoi planul lo (stocate sau DEFLATE împreună)
+```
+
+Aceeași imagine ca `COVR`, în 4 niveluri. Fiecare plan e așezat ca bitmapul din 3.8, iar nivelul unui pixel e `hi × 2 + lo`: 0 negru, 1 gri închis, 2 gri deschis, 3 alb. Planurile sunt exact cele două imagini pe care le cere reîmprospătarea în gri a driverului (`epd_gray_refresh`), deci ajung pe panou fără conversie. Convertorul face ditheringul spre nivelurile 0, 85, 170 și 255.
+
+`COVG` apare doar împreună cu `COVR`, cu aceeași lățime și înălțime. Un cititor 1.0 nu cunoaște eticheta, o sare și arată coperta alb-negru. Un cititor 1.1 arată `COVG` când panoul poate afișa gri și `COVR` altfel.
 
 ## 4. Exemplu lucrat
 
@@ -372,7 +387,7 @@ Orice schimbare de setare înseamnă alt fișier `.pg`. `layouts` ține ultimele
    - intervalele ordonate, fără suprapuneri, în limite, la granițe de caracter, stilul ≠ 0
 6. `paragraph_count`, `text_bytes` și `book_id` se potrivesc cu conținutul.
 7. Intrările cuprinsului sunt în ordine strict crescătoare și în limite, cu nivelurile 1–4.
-8. Coperta are cel mult 240 × 416, metoda 0 sau 1 și exact `raw_len` octeți după decodare.
+8. Coperta are cel mult 240 × 416, metoda 0 sau 1 și exact `raw_len` octeți după decodare. `COVG` respectă aceleași reguli, are `COVR` alături, cu aceeași lățime și înălțime, iar fișierul care o are e cel puțin 1.1.
 
 Oricare ar fi fișierul, validatorul îl acceptă sau îl refuză cu un mesaj; nu cade niciodată cu altă eroare.
 
@@ -385,6 +400,7 @@ Testele (`test_ibv.py`) inversează pe rând fiecare bit al unui fișier exemplu
 - Versiunea **majoră**: un cititor refuză orice versiune majoră pe care n-o cunoaște.
 - Versiunea **minoră**: doar adăugiri compatibile, ca secțiuni, chei META, tipuri sau biți de stil noi. Cititoarele le ignoră deja după regulile de mai sus.
 - În **0.x** se putea schimba orice. Formatul s-a înghețat ca **1.0** pe 2026-11-30, după ce convertorul, validatorul, simulatorul și firmware-ul îl implementau toate și testul diferențial (secțiunea 7) nu mai găsea nepotriviri (SPEC-4). De atunci orice schimbare crește o versiune: minoră pentru adăugirile de mai sus, majoră pentru orice altceva.
+- Scriitorul pune cea mai mică versiune minoră care descrie fișierul: 1.1 doar când scrie `COVG`, altfel 1.0. O carte fără copertă în gri rămâne deci octet cu octet la fel ca înainte de 1.1.
 - Fișierele 0.1 nu se mai citesc: au aceeași structură, dar versiunea majoră 0 nu promitea nimic, iar pe niciun card nu există cărți care să merite păstrate. Se convertesc din nou.
 
 ## 9. Alegeri de proiectare și alternativele respinse
@@ -434,3 +450,4 @@ Mărimile sunt în octeți. Textul simplu înseamnă sursa fără cratimele moi.
 - **0.1** (2026-10-27) Secțiunea 6: fișierul `/.ibv/recent` (cărțile recente și ce se citea la somn), scris de interfață (FW-10).
 - **0.1** (2026-11-22) Revizuirea SPEC-2 cu testul diferențial (secțiunea 7). Reguli precizate: varinturile canonice și < 2³²; META, TOC și BLKS fără octeți în plus; valorile META și titlurile din cuprins fără caractere de control; coperta cu metoda 0 sau 1 și lungimea exactă; un tip de înregistrare necunoscut poate fi fără text, cum spunea deja 3.6. Firmware-ul nu mai limitează directorul la 16 secțiuni, refuză varinturile ≥ 2³² și copertele mai mari de 240 × 416. Validatorul refuza cu o excepție Python, în loc de mesaj, cam 1 din 10 fișiere stricate, și accepta un BLKS cu octeți în plus pe care firmware-ul îl refuza. Niciuna nu schimbă cărțile scrise de convertor: toate cele 26 din corpus trec.
 - **1.0** (2026-11-30) Înghețat (SPEC-4). Structura e cea din 0.1 după revizuirea SPEC-2; se schimbă doar octeții versiunii (`01 00`), deci și `header_crc`. `book_id` rămâne același, pentru că nu acoperă antetul. Cititoarele refuză versiunea majoră 0.
+- **1.1** (2026-12-01) Secțiunea opțională `COVG` (3.9), coperta în 4 niveluri de gri, după ce driverul panoului a primit reîmprospătarea în gri (FW-2). Prima adăugire după înghețare și primul caz pentru regula secțiunilor necunoscute: firmware-ul 1.0 citește fișierele 1.1 neschimbat și arată coperta alb-negru.

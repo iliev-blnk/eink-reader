@@ -46,6 +46,10 @@ typedef struct {
     // Arată framebufferul: complet (cu clipire) sau doar zona `r`. Se întoarce
     // după ce panoul a terminat.
     void (*show)(void *ctx, const gfx_t *g, ui_refresh_t kind, gfx_rect_t r);
+    // O imagine pe 4 niveluri de gri, în două planuri (nivelul = hi * 2 + lo, 0
+    // negru, 3 alb), mereu pe tot ecranul. Poate fi NULL: panoul arată doar alb
+    // și negru. Interfața o folosește pentru coperta de pe ecranul de somn.
+    void (*show_gray)(void *ctx, const gfx_t *hi, const gfx_t *lo);
     int (*battery_mv)(void *ctx);                        // -1 dacă nu se știe
     bool (*load_settings)(void *ctx, void *buf, size_t len);
     void (*save_settings)(void *ctx, const void *buf, size_t len);

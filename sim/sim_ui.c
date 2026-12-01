@@ -105,6 +105,32 @@ static void show(void *ctx, const gfx_t *g, ui_refresh_t kind, gfx_rect_t r)
         fprintf(s->log, "%03d  %-6s parțială  %d,%d %dx%d\n", s->shown, s->key, r.x, r.y, r.w, r.h);
 }
 
+// Ca driverul panoului (epd_gray_refresh): întâi o reîmprospătare alb-negru
+// cu tot ce nu e alb în negru, apoi trecerea în gri. Emulatorul vede tot două
+// cadre, deci și aici sunt două: masca, apoi imaginea pe 4 niveluri.
+static void show_gray(void *ctx, const gfx_t *hi, const gfx_t *lo)
+{
+    sim_ui_t *s = ctx;
+    static uint8_t mask_buf[GFX_BUF_SIZE(240, 416)];
+    size_t n = (size_t)hi->stride * hi->height;
+    if (n > sizeof mask_buf) return;
+    gfx_t mask = *hi;
+    mask.buf = mask_buf;
+    for (size_t i = 0; i < n; i++) mask_buf[i] = hi->buf[i] & lo->buf[i];
+    char path[512];
+    snprintf(path, sizeof path, "%s/%03d.png", s->outdir, ++s->shown);
+    png_write(&mask, path);
+    fprintf(s->log, "%03d  %-6s completă, masca griului\n", s->shown, s->key);
+    snprintf(path, sizeof path, "%s/%03d.png", s->outdir, ++s->shown);
+    png_write_gray2(hi, lo, path);
+    fprintf(s->log, "%03d  %-6s gri\n", s->shown, s->key);
+    uint64_t t = perf_us();
+    perflog_add(t, "refresh", 1, 0);
+    perflog_add(t, "refresh_io", 0, 0);
+    perflog_add(t, "refresh_rect", 0, (uint32_t)hi->width << 16 | (uint16_t)hi->height);
+    perflog_add(t, "refresh_gray", 0, 0);
+}
+
 static void settings_path(sim_ui_t *s, char *buf, size_t n) { snprintf(buf, n, "%s/.ibv/sim-settings", s->root); }
 
 static bool load_settings(void *ctx, void *buf, size_t len)
@@ -205,7 +231,7 @@ int cmd_ui(int argc, char **argv)
     gfx_t g;
     gfx_init(&g, buf, W, H);
     ui_platform_t p = {
-        .root = s.root, .ctx = &s, .now_ms = now_ms, .show = show, .battery_mv = battery_mv,
+        .root = s.root, .ctx = &s, .now_ms = now_ms, .show = show, .show_gray = show_gray, .battery_mv = battery_mv,
         .load_settings = load_settings, .save_settings = save_settings, .sleep = do_sleep, .diag = diag,
         .perf = perf, .usb_start = usb_start, .usb_state = usb_state, .usb_stop = usb_stop,
         .card_ready = card_ready,

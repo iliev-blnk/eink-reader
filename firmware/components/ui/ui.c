@@ -17,6 +17,7 @@
 static ui_t s_ui;
 static uint8_t s_shown[GFX_BUF_SIZE(UI_W, UI_H)];
 static uint8_t s_flipped[GFX_BUF_SIZE(UI_W, UI_H)];    // cadrul întors, pentru SET_FLIP
+static gfx_t s_gray_lo;     // planul lo al coperții în gri; buf != NULL cât așteaptă să fie arătat
 _Static_assert(UI_W % 8 == 0, "rotirea cu 180° presupune rânduri fără biți de umplutură");
 
 // ---- managerul ----
@@ -99,6 +100,25 @@ static bool diff_rect(const ui_t *ui, gfx_rect_t *r)
     return true;
 }
 
+// Rotirea cu 180° (FW-3). Lățimea e multiplu de 8, deci pixelul i ajunge la
+// N−1−i: octeții în ordine inversă, fiecare cu biții inversați. Merge și cu
+// dst == src (octeții se schimbă câte doi).
+static uint8_t reverse_bits(uint8_t b)
+{
+    b = (uint8_t)((b & 0xF0) >> 4 | (b & 0x0F) << 4);
+    b = (uint8_t)((b & 0xCC) >> 2 | (b & 0x33) << 2);
+    return (uint8_t)((b & 0xAA) >> 1 | (b & 0x55) << 1);
+}
+
+static void flip_180(uint8_t *dst, const uint8_t *src, size_t n)
+{
+    for (size_t i = 0, j = n - 1; i <= j && j < n; i++, j--) {
+        uint8_t a = reverse_bits(src[i]), b = reverse_bits(src[j]);
+        dst[i] = b;
+        dst[j] = a;
+    }
+}
+
 static void show(ui_t *ui, bool full)
 {
     gfx_rect_t r = {0, 0, ui->g->width, ui->g->height};
@@ -110,17 +130,9 @@ static void show(ui_t *ui, bool full)
     ui->partials = full ? 0 : ui->partials + 1;
     ui_refresh_t kind = full ? UI_REFRESH_FULL : UI_REFRESH_PARTIAL;
     if (ui->set.v[SET_FLIP]) {
-        // Rotirea cu 180° (FW-3). Lățimea e multiplu de 8, deci pixelul i ajunge
-        // la N−1−i: octeții în ordine inversă, fiecare cu biții inversați. Diferența
-        // se calculează tot pe cadrul drept; dreptunghiul, aliniat la 8 pe x,
-        // rămâne aliniat și oglindit.
-        size_t n = sizeof s_flipped;
-        for (size_t i = 0; i < n; i++) {
-            uint8_t b = ui->g->buf[i];
-            b = (uint8_t)((b & 0xF0) >> 4 | (b & 0x0F) << 4);
-            b = (uint8_t)((b & 0xCC) >> 2 | (b & 0x33) << 2);
-            s_flipped[n - 1 - i] = (uint8_t)((b & 0xAA) >> 1 | (b & 0x55) << 1);
-        }
+        // Diferența se calculează tot pe cadrul drept; dreptunghiul, aliniat la 8
+        // pe x, rămâne aliniat și oglindit.
+        flip_180(s_flipped, ui->g->buf, sizeof s_flipped);
         gfx_t f = *ui->g;
         f.buf = s_flipped;
         gfx_rect_t fr = {ui->g->width - r.x - r.w, ui->g->height - r.y - r.h, r.w, r.h};
@@ -210,6 +222,50 @@ static void draw_boot(ui_t *ui, gfx_t *g)
     (void)ui;
 }
 
+// Coperta în gri (COVG): planul hi în g, planul lo într-un al doilea
+// framebuffer, ambele pe fond alb (nivelul 3). Doar dacă platforma poate arăta gri.
+static bool draw_cover_gray(ui_t *ui, gfx_t *g, ibv_t *book)
+{
+    uint16_t w, h;
+    uint8_t *planes, *lo;
+    if (!ui->p.show_gray || !ibv_cover_gray(book, &w, &h, &planes)) return false;
+    if (!(lo = malloc(GFX_BUF_SIZE(UI_W, UI_H)))) {
+        free(planes);
+        return false;
+    }
+    gfx_init(&s_gray_lo, lo, UI_W, UI_H);
+    gfx_clear(&s_gray_lo, GFX_WHITE);
+    int x0 = (UI_W - w) / 2, y0 = (UI_H - h) / 2, stride = (w + 7) / 8;
+    const uint8_t *phi = planes, *plo = planes + stride * h;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int i = y * stride + x / 8, m = 0x80 >> (x % 8);
+            if (!(phi[i] & m)) gfx_pixel(g, x0 + x, y0 + y, GFX_BLACK);
+            if (!(plo[i] & m)) gfx_pixel(&s_gray_lo, x0 + x, y0 + y, GFX_BLACK);
+        }
+    free(planes);
+    return true;
+}
+
+// Arată coperta în gri pregătită de draw_cover_gray, întoarsă dacă trebuie.
+// După ea controlerul nu mai ține cadrul, deci următoarea reîmprospătare e completă.
+static void show_gray(ui_t *ui)
+{
+    gfx_rect_t ignored;
+    gfx_take_dirty(ui->g, &ignored);
+    gfx_t hi = *ui->g;
+    if (ui->set.v[SET_FLIP]) {
+        flip_180(s_flipped, ui->g->buf, sizeof s_flipped);
+        flip_180(s_gray_lo.buf, s_gray_lo.buf, sizeof s_flipped);
+        hi.buf = s_flipped;
+    }
+    ui->p.show_gray(ui->p.ctx, &hi, &s_gray_lo);
+    free(s_gray_lo.buf);
+    s_gray_lo.buf = NULL;
+    ui->have_shown = false;
+    ui->partials = 0;
+}
+
 static bool draw_cover(gfx_t *g, ibv_t *book)
 {
     uint16_t w, h;
@@ -237,7 +293,7 @@ static void draw_sleep(ui_t *ui, gfx_t *g)
         snprintf(path, sizeof path, "%s/%s", ui->p.root, ui->recent.book[0].path);
         if (ibv_open_meta(&meta, path) == IBV_OK) b = &meta, own = true;
     }
-    if (b && draw_cover(g, (ibv_t *)b)) {
+    if (b && (draw_cover_gray(ui, g, (ibv_t *)b) || draw_cover(g, (ibv_t *)b))) {
         if (own) ibv_close(&meta);
         return;
     }
@@ -279,7 +335,8 @@ static void sleep_now(ui_t *ui, void (*screen)(ui_t *, gfx_t *))
     reader_save(ui);
     if (reader_is_open()) ui_save_recent(ui);
     if (screen) screen(ui, ui->g);
-    show(ui, true);
+    if (s_gray_lo.buf) show_gray(ui);
+    else show(ui, true);
     leave_all(ui);     // închide cartea; trezirea e o pornire nouă
     ui->p.sleep(ui->p.ctx);
 }

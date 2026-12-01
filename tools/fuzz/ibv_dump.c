@@ -10,6 +10,7 @@
 //     M <cheie> <valoare hex>              pentru cheile META 1..8 prezente
 //     T <para> <nivel> <titlu hex>         pentru fiecare intrare din cuprins
 //     C <lățime> <înălțime> <crc32 hex>    dacă ibv_cover dă o copertă
+//     G <lățime> <înălțime> <crc32 hex>    dacă ibv_cover_gray dă o copertă în gri
 //     R <tip> <indicatori> <deplasament> <text hex> <stiluri>
 //     E <para> <eroare>                    la prima înregistrare care nu se poate citi
 //
@@ -63,6 +64,10 @@ int main(int argc, char **argv)
     uint8_t *bits;
     if (ibv_cover(&b, &w, &h, &bits)) {
         printf("C %u %u %08x\n", w, h, crc32_update(0, bits, (size_t)(w + 7) / 8 * h));
+        free(bits);
+    }
+    if (ibv_cover_gray(&b, &w, &h, &bits)) {
+        printf("G %u %u %08x\n", w, h, crc32_update(0, bits, 2 * ((size_t)(w + 7) / 8 * h)));
         free(bits);
     }
     for (uint32_t p = 0; p < b.paragraph_count; p++) {

@@ -86,6 +86,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             (void)x;
             free(bits);
         }
+        if (ibv_cover_gray(&b, &w, &h, &bits)) {
+            volatile uint8_t x = w && h ? bits[2 * (size_t)((w + 7) / 8) * h - 1] : 0;   // ambele planuri
+            (void)x;
+            free(bits);
+        }
         ibv_close(&b);
     }
     if (ibv_open(&b, "/fuzz/carte.ibv") == IBV_OK) {

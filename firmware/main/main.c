@@ -81,6 +81,23 @@ static void show(void *ctx, const gfx_t *g, ui_refresh_t kind, gfx_rect_t r)
            t->full, t->x, t->y, t->w, t->h, t->write_us, t->refresh_us, t->total_us, err);
 }
 
+// Coperta în gri de pe ecranul de somn (FW-2): două treceri, alb-negru apoi
+// gri. În jurnal e o reîmprospătare completă, cu timpii adunați.
+static void show_gray(void *ctx, const gfx_t *hi, const gfx_t *lo)
+{
+    (void)ctx;
+    if (!s_epd_ok) return;
+    esp_err_t err = epd_gray_refresh(hi->buf, lo->buf);
+    const epd_timing_t *t = epd_last_timing();
+    uint64_t end = now_us();
+    perflog_add(end, "refresh", 1, t->total_us);
+    perflog_add(end, "refresh_io", t->write_us, t->refresh_us);
+    perflog_add(end, "refresh_rect", 0, (uint32_t)EPD_WIDTH << 16 | EPD_HEIGHT);
+    perflog_add(end, "refresh_gray", 0, 0);
+    printf("PERF,refresh_gray,write_us=%" PRIu32 ",refresh_us=%" PRIu32 ",total_us=%" PRIu32 ",err=%d\n",
+           t->write_us, t->refresh_us, t->total_us, err);
+}
+
 static int battery_mv(void *ctx)
 {
     (void)ctx;
@@ -364,7 +381,7 @@ void app_main(void)
     gfx_init(&s_gfx, s_fb, EPD_WIDTH, EPD_HEIGHT);
 
     const ui_platform_t platform = {
-        .root = MOUNT_POINT, .now_ms = now_ms, .show = show, .battery_mv = battery_mv,
+        .root = MOUNT_POINT, .now_ms = now_ms, .show = show, .show_gray = show_gray, .battery_mv = battery_mv,
         .load_settings = load_settings, .save_settings = save_settings, .sleep = deep_sleep, .diag = diag,
         .perf = perf, .usb_start = usb_start, .usb_state = usb_state, .usb_stop = usb_stop,
         .card_ready = card_ready,

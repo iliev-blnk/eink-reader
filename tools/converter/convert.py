@@ -2,10 +2,10 @@
 """ibv-convert: EPUB / FB2 / TXT -> fișiere de carte .ibv pentru cititorul e-ink.
 
     convert.py convert BOOK [BOOK ...] [-o OUT] [--lang ro] [--title T] [--author A]
-                        [--no-hyphenate] [--no-cover] [--block 16384] [--stored]
+                        [--no-hyphenate] [--no-cover] [--no-gray] [--block 16384] [--stored]
     convert.py validate FILE.ibv [...]
     convert.py dump FILE.ibv [--records 40]
-    convert.py preview-cover FILE.ibv OUT.png
+    convert.py preview-cover FILE.ibv OUT.png [--gray]
 
 Fiecare carte convertită se recitește și se validează înainte de a fi scrisă.
 """
@@ -40,7 +40,7 @@ def reader_for(path: pathlib.Path):
 
 
 def convert(src: pathlib.Path, *, lang=None, title=None, author=None, hyphenate=True,
-            with_cover=True, block=ibv.DEFAULT_BLOCK_TARGET, compress=True):
+            with_cover=True, gray=True, block=ibv.DEFAULT_BLOCK_TARGET, compress=True):
     """Întoarce (octeții ibv, rândurile raportului)."""
     reader = reader_for(src)
     if reader is None:
@@ -63,7 +63,7 @@ def convert(src: pathlib.Path, *, lang=None, title=None, author=None, hyphenate=
     cov = None
     if with_cover and cover_bytes:
         try:
-            cov = cover_mod.load(cover_bytes)
+            cov = cover_mod.load(cover_bytes, gray=gray)
         except Exception as e:          # o copertă stricată nu trebuie să oprească cartea
             info["cover"] = f"ilizibilă ({e.__class__.__name__})"
     book, rep = doc.finish(b, meta, hyphenate=hyphenate, cover=cov)
@@ -80,7 +80,7 @@ def convert(src: pathlib.Path, *, lang=None, title=None, author=None, hyphenate=
     levels = ", ".join(map(str, rep.chapter_levels)) or "niciunul"
     lines.append(f"  {rep.paragraphs} paragrafe, {len(p.blocks)} blocuri, {len(book.toc)} intrări în cuprins, "
                  f"{rep.hyphenated_words:,} cuvinte despărțite ({hyph}), "
-                 f"coperta {f'{cov.width}x{cov.height}' if cov else 'lipsă'}, "
+                 f"coperta {f'{cov.width}x{cov.height}' + (' și în gri' if cov.gray else '') if cov else 'lipsă'}, "
                  f"{rep.chapter_pages} capitole pe pagină nouă (nivelurile de titlu {levels})")
     extra = {k: v for k, v in info.items() if v not in (None, "")}
     if extra:
@@ -109,6 +109,8 @@ def main(argv: list[str]) -> int:
     c.add_argument("--author", help="autorul, în locul celui din fișier")
     c.add_argument("--no-hyphenate", action="store_true", help="fără despărțire în silabe")
     c.add_argument("--no-cover", action="store_true", help="fără copertă")
+    c.add_argument("--no-gray", action="store_true",
+                   help="fără coperta în 4 niveluri de gri (COVG); fișierul rămâne la versiunea 1.0")
     c.add_argument("--block", type=int, default=ibv.DEFAULT_BLOCK_TARGET, help="mărimea țintă a unui bloc, în octeți")
     c.add_argument("--stored", action="store_true", help="fără compresie (ca să se poată citi în hex)")
     v = sub.add_parser("validate", help="verifică fișiere .ibv")
@@ -119,6 +121,7 @@ def main(argv: list[str]) -> int:
     pc = sub.add_parser("preview-cover", help="scrie coperta unui fișier .ibv ca PNG")
     pc.add_argument("file", type=pathlib.Path)
     pc.add_argument("png", type=pathlib.Path)
+    pc.add_argument("--gray", action="store_true", help="coperta în gri (COVG), în locul celei alb-negru")
     a = ap.parse_args(argv)
 
     if a.cmd == "convert":
@@ -136,7 +139,7 @@ def main(argv: list[str]) -> int:
             written.add(dst)
             try:
                 out, lines = convert(src, lang=a.lang, title=a.title, author=a.author,
-                                     hyphenate=not a.no_hyphenate, with_cover=not a.no_cover,
+                                     hyphenate=not a.no_hyphenate, with_cover=not a.no_cover, gray=not a.no_gray,
                                      block=a.block, compress=not a.stored)
             except Exception as e:             # o carte stricată nu trebuie să oprească un lot
                 print(f"{src.name}: EȘUAT: {e.__class__.__name__}: {e}", file=sys.stderr)
@@ -164,7 +167,10 @@ def main(argv: list[str]) -> int:
         if not p.cover:
             print(f"{a.file}: nu are copertă", file=sys.stderr)
             return 1
-        cover_mod.to_image(p.cover).save(a.png)
+        if a.gray and not p.cover.gray:
+            print(f"{a.file}: nu are copertă în gri", file=sys.stderr)
+            return 1
+        (cover_mod.to_image_gray if a.gray else cover_mod.to_image)(p.cover).save(a.png)
         return 0
     return 2
 

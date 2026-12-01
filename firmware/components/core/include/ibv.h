@@ -12,9 +12,9 @@
 #include <stdint.h>
 #include <stdio.h>
 
-// Câte secțiuni ține cititorul: doar cele cunoscute (META, TOC, BLKS, COVR, TEXT).
-// Directorul poate avea oricâte; etichetele necunoscute se sar (specificația, 3.2).
-#define IBV_MAX_SECTIONS 5
+// Câte secțiuni ține cititorul: doar cele cunoscute (META, TOC, BLKS, COVR, COVG,
+// TEXT). Directorul poate avea oricâte; etichetele necunoscute se sar (specificația, 3.2).
+#define IBV_MAX_SECTIONS 6
 #define IBV_MAX_BLOCK_RAW 32768
 #define IBV_CACHE_SLOTS 2
 
@@ -117,6 +117,11 @@ int32_t ibv_toc_find(const ibv_t *b, uint32_t para);
 // Bitmapul copertei (bitul 1 = alb, rândurile completate la octeți). Întoarce
 // false dacă nu are. *bits e alocat cu malloc; îl eliberează apelantul.
 bool ibv_cover(ibv_t *b, uint16_t *w, uint16_t *h, uint8_t **bits);
+
+// Coperta în 4 niveluri de gri (COVG, formatul 1.1): planul hi, apoi planul lo,
+// fiecare așezat ca bitmapul de mai sus; nivelul e hi * 2 + lo, 0 negru, 3 alb.
+// Întoarce false dacă nu are. *planes e alocat cu malloc; îl eliberează apelantul.
+bool ibv_cover_gray(ibv_t *b, uint16_t *w, uint16_t *h, uint8_t **planes);
 
 // Intervalele de stil, citite în ordine. Un cursor răspunde la „ce stil are
 // octetul n” pentru n crescător.

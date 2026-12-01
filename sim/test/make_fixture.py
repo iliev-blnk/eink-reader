@@ -90,8 +90,19 @@ for y in range(H):
         ink = x in (0, W - 1) or y in (0, H - 1) or abs(x * H - y * W) < W
         bits = bits << 1 | (0 if ink else 1)
     rows.append(bits.to_bytes(W // 8, "big"))
+# Aceeași copertă în 4 niveluri (COVG, formatul 1.1): chenarul și diagonala
+# negre, fondul în trei benzi, gri închis, gri deschis și alb.
+hi, lo = [], []
+for y in range(H):
+    h = l = 0
+    for x in range(W):
+        ink = x in (0, W - 1) or y in (0, H - 1) or abs(x * H - y * W) < W
+        level = 0 if ink else 1 + 3 * y // H
+        h, l = h << 1 | level >> 1, l << 1 | level & 1
+    hi.append(h.to_bytes(W // 8, "big"))
+    lo.append(l.to_bytes(W // 8, "big"))
 book = ibv.Book({"title": "Layout fixture", "author": "eink-reader", "language": "en"},
-                records, toc, ibv.Cover(W, H, b"".join(rows)))
+                records, toc, ibv.Cover(W, H, b"".join(rows), b"".join(hi) + b"".join(lo)))
 # Blocuri mici, ca paginile să treacă peste granițele blocurilor și privirea înainte după CONT să încarce alt bloc.
 data = ibv.write(book, block_target=600)
 ibv.validate(data)

@@ -3,8 +3,11 @@
 
     emu/compare.py DOSAR_EMULATOR DOSAR_SIMULATOR [--diff DOSAR]
 
-Emulatorul scrie ce a ajuns pe panou (NNN.pbm), simulatorul ce a desenat
-interfața (NNN.png). Cadrele se potrivesc după număr. Cu --diff, pentru fiecare
+Emulatorul scrie ce a ajuns pe panou (NNN.pbm, sau NNN.pgm după o trecere în
+gri), simulatorul ce a desenat interfața (NNN.png). Cadrele se potrivesc după
+număr. Cadrele în gri se compară pe niveluri: emulatorul dă nuanța simulată a
+panoului, care depinde de cadrele de VSL, simulatorul nivelul cerut (0, 85,
+170, 255). Cu --diff, pentru fiecare
 cadru diferit se scrie o imagine: emulatorul, simulatorul și pixelii diferiți.
 
 Iese cu 0 dacă toate cadrele sunt identice și jurnalul emulatorului n-are
@@ -17,8 +20,18 @@ import sys
 from PIL import Image, ImageChops
 
 
-def frames(d, ext):
-    return {f[:-len(ext)]: os.path.join(d, f) for f in os.listdir(d) if f.endswith(ext) and f[:-len(ext)].isdigit()}
+def frames(d, *exts):
+    return {f[:-len(e)]: os.path.join(d, f) for f in os.listdir(d) for e in exts
+            if f.endswith(e) and f[:-len(e)].isdigit()}
+
+
+# Cu cadrele implicite (4 și 10) emulatorul dă 52 pentru gri închis și 130 pentru
+# gri deschis; pragul e la mijloc.
+DARK_LIGHT = 91
+
+
+def level(v):
+    return v if v in (0, 255) else 85 if v < DARK_LIGHT else 170
 
 
 def main():
@@ -28,7 +41,7 @@ def main():
     ap.add_argument("--diff", help="dosar pentru imaginile cu diferențe")
     a = ap.parse_args()
 
-    emu, sim = frames(a.emu, ".pbm"), frames(a.sim, ".png")
+    emu, sim = frames(a.emu, ".pbm", ".pgm"), frames(a.sim, ".png")
     bad = 0
     for n in sorted(set(emu) | set(sim)):
         if n not in emu or n not in sim:
@@ -36,6 +49,8 @@ def main():
             bad += 1
             continue
         e, s = Image.open(emu[n]).convert("L"), Image.open(sim[n]).convert("L")
+        if emu[n].endswith(".pgm"):
+            e = e.point(level)
         if e.size != s.size:
             print("%s  mărimi diferite: %s și %s" % (n, e.size, s.size))
             bad += 1

@@ -4,7 +4,7 @@ Compilează nucleul portabil al firmware-ului (`firmware/components/core`: fontu
 
     cmake -S sim -B sim/build && cmake --build sim/build
     sim/build/sim screens -o sim/out                                       # ecranele de pornire și de somn
-    sim/build/sim pages corpus/out/pg1342.ibv -o sim/out --cover -n 20 -f tools/fonttool/out/fam/literata-16
+    sim/build/sim pages corpus/out/pg1342.ibv -o sim/out --cover -n 20 -f tools/fonttool/out/fam/literata-16   # --cover: și *-cover-gray.png dacă are COVG
     sim/build/sim stats corpus/out/*.ibv -f tools/fonttool/out/fam/ptserif-18   # paginează cărți întregi
     sim/build/sim stats corpus/out/*.ibv --fonts tools/fonttool/out/fam          # fiecare carte în fontul ei de pe dispozitiv (fontsel.c); --size 0-4 = treptele 1-5
     sim/build/sim compare corpus/out/pg1342.ibv --page 30 -o cmp.png tools/fonttool/out/fam/literata-16 tools/fonttool/out/fam/ptserif-18

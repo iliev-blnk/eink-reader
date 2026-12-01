@@ -8,8 +8,11 @@ Transformă cărți EPUB, FB2 și TXT în fișiere `.ibv` pentru cititor (format
     python3 convert.py validate out/*.ibv
     python3 convert.py dump out/book.ibv --records 40    # antet, META, TOC, blocuri, primele înregistrări
     python3 convert.py preview-cover out/book.ibv cover.png
+    python3 convert.py preview-cover out/book.ibv cover.png --gray   # coperta pe 4 niveluri (COVG)
 
-Alte opțiuni pentru `convert`: `--no-hyphenate`, `--no-cover`, `--block BYTES` (mărimea țintă a blocului, implicit 16384) și `--stored` (fără compresie, ca hexul să se poată citi).
+Coperta se scrie de două ori: alb-negru (`COVR`) și pe 4 niveluri de gri (`COVG`, de la formatul 1.1), ambele cu difuzie Floyd–Steinberg. Cu `--no-gray` rămâne doar cea alb-negru, iar fișierul e 1.0.
+
+Alte opțiuni pentru `convert`: `--no-hyphenate`, `--no-cover`, `--no-gray`, `--block BYTES` (mărimea țintă a blocului, implicit 16384) și `--stored` (fără compresie, ca hexul să se poată citi).
 
 Fiecare carte e recitită și validată înainte de a fi scrisă. Raportul arată codificarea (TXT), cum s-au găsit paragrafele, mărimea cuprinsului, câte cuvinte s-au despărțit în silabe, caracterele înlocuite sau lipsă din font și avertismentele.
 

@@ -23,7 +23,7 @@ import zlib
 from dataclasses import dataclass, field
 
 MAGIC = b"\x89IBV\r\n\x1a\n"
-VERSION = (1, 0)
+VERSION = (1, 1)               # cea mai nouă citită; scriitorul pune cea mai mică potrivită (secțiunea 8)
 HEADER_SIZE = 44
 DIR_ENTRY_SIZE = 16
 BLOCK_ENTRY_SIZE = 24
@@ -85,6 +85,7 @@ class Cover:
     width: int
     height: int
     bits: bytes                 # rânduri completate la octeți întregi, MSB = cel mai din stânga, 1 = alb
+    gray: bytes | None = None   # COVG (1.1): planul hi, apoi planul lo, fiecare așezat ca `bits`
 
 
 @dataclass
@@ -261,13 +262,14 @@ def section_toc(toc: list[TocEntry]) -> bytes:
     return bytes(out)
 
 
-def section_cover(c: Cover) -> bytes:
+def section_cover(c: Cover, raw: bytes, planes: int = 1) -> bytes:
+    """COVR (planes=1) sau COVG (planes=2): același antet, bitmapul stocat sau DEFLATE."""
     stride = (c.width + 7) // 8
-    if len(c.bits) != stride * c.height:
+    if len(raw) != planes * stride * c.height:
         raise FormatError("mărimea bitmapului copertei nu se potrivește cu lățime x înălțime")
-    packed = deflate_raw(c.bits)
-    method, data = (1, packed) if len(packed) < len(c.bits) else (0, c.bits)
-    return struct.pack("<HHBBI", c.width, c.height, method, 0, len(c.bits)) + data
+    packed = deflate_raw(raw)
+    method, data = (1, packed) if len(packed) < len(raw) else (0, raw)
+    return struct.pack("<HHBBI", c.width, c.height, method, 0, len(raw)) + data
 
 
 def book_id(meta_payload: bytes, encoded: list[bytes]) -> bytes:
@@ -297,7 +299,9 @@ def write(book: Book, block_target: int = DEFAULT_BLOCK_TARGET, compress: bool =
     blks_index = len(sections)
     sections.append((b"BLKS", b""))                      # completat când se știu deplasamentele
     if book.cover:
-        sections.append((b"COVR", section_cover(book.cover)))
+        sections.append((b"COVR", section_cover(book.cover, book.cover.bits)))
+        if book.cover.gray is not None:
+            sections.append((b"COVG", section_cover(book.cover, book.cover.gray, 2)))
     sections.append((b"TEXT", b"".join(stored_blocks)))
 
     # Se știe lungimea fiecărei secțiuni în afară de BLKS, a cărei mărime depinde doar de număr.
@@ -317,7 +321,8 @@ def write(book: Book, block_target: int = DEFAULT_BLOCK_TARGET, compress: bool =
 
     directory = b"".join(struct.pack("<4sIII", tag, off, len(p), crc32(p))
                          for (tag, p), off in zip(sections, offsets))
-    head = MAGIC + struct.pack("<BBHI8sIIHHI", VERSION[0], VERSION[1], HEADER_SIZE, 0,
+    minor = 1 if book.cover and book.cover.gray is not None else 0
+    head = MAGIC + struct.pack("<BBHI8sIIHHI", VERSION[0], minor, HEADER_SIZE, 0,
                                book_id(meta, encoded), len(book.records), text_start,
                                len(sections), 0, crc32(directory))
     head += struct.pack("<I", crc32(head))
@@ -480,21 +485,31 @@ def parse(data: bytes) -> Parsed:
                   struct.unpack_from("<IIHBBIII", b, 4 + i * BLOCK_ENTRY_SIZE)))
               for i in range(count)]
 
-    cover = None
-    if "COVR" in sections:
-        c = payload("COVR")
-        w, h, method, _r, raw_len = _unpack("<HHBBI", c, 0, "COVR")
-        if raw_len != (w + 7) // 8 * h:
-            raise FormatError("mărimea bitmapului copertei nu se potrivește cu lățime x înălțime")
+    def cover_section(tag: str, planes: int) -> tuple[int, int, bytes]:
+        c = payload(tag)
+        w, h, method, _r, raw_len = _unpack("<HHBBI", c, 0, tag)
+        if raw_len != planes * ((w + 7) // 8) * h:
+            raise FormatError(f"{tag}: mărimea bitmapului nu se potrivește cu lățime x înălțime")
         if method == 0:
             bits = c[10:]
             if len(bits) != raw_len:
-                raise FormatError("coperta stocată are altă lungime decât raw_len")
+                raise FormatError(f"{tag}: coperta stocată are altă lungime decât raw_len")
         elif method == 1:
             bits = inflate_raw(c[10:], raw_len)
         else:
-            raise FormatError(f"coperta: metodă necunoscută {method}")
-        cover = Cover(w, h, bits)
+            raise FormatError(f"{tag}: metodă necunoscută {method}")
+        return w, h, bits
+
+    cover = None
+    if "COVR" in sections:
+        cover = Cover(*cover_section("COVR", 1))
+    if "COVG" in sections:
+        if cover is None:
+            raise FormatError("COVG fără COVR")
+        w, h, gray = cover_section("COVG", 2)
+        if (w, h) != (cover.width, cover.height):
+            raise FormatError(f"COVG are {w}x{h}, COVR are {cover.width}x{cover.height}")
+        cover.gray = gray
 
     return Parsed((major, minor), bid, npara, tbytes, sections, meta, toc, blocks, cover, data)
 
@@ -547,6 +562,8 @@ def validate(data: bytes) -> Parsed:
         last = e.para
     if p.cover and (p.cover.width > 240 or p.cover.height > 416):
         raise FormatError("coperta e mai mare de 240x416")
+    if p.cover and p.cover.gray is not None and p.version[1] < 1:
+        raise FormatError("COVG cere versiunea 1.1")
     return p
 
 
@@ -615,7 +632,7 @@ def dump(p: Parsed, n_records: int) -> str:
         out.append(f"  #{i:<3} @{b.offset:<8} stocat {b.stored_len:>6}  decomprimat {b.raw_len:>6}  "
                    f"m{b.method}  parag {b.first_para:<5} text {b.text_start:<8} crc {b.crc:08x}")
     if p.cover:
-        out.append(f"coperta: {p.cover.width}x{p.cover.height}")
+        out.append(f"coperta: {p.cover.width}x{p.cover.height}" + (", și în gri" if p.cover.gray else ""))
     for i, r in enumerate(p.records()):
         if i >= n_records:
             break

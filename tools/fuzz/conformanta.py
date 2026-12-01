@@ -73,6 +73,8 @@ def asteptat(p: ibv.Parsed) -> str:
         out.append(f"T {e.para} {e.level} {e.title.encode().hex() or '-'}")
     if p.cover:
         out.append(f"C {p.cover.width} {p.cover.height} {ibv.crc32(p.cover.bits):08x}")
+        if p.cover.gray is not None:
+            out.append(f"G {p.cover.width} {p.cover.height} {ibv.crc32(p.cover.gray):08x}")
     off = 0
     for r in p.records():
         tb = r.text.encode()
@@ -101,12 +103,13 @@ def seminte() -> list[tuple[str, bytes]]:
         ibv.Record(ibv.BREAK),
     ]
     toc = [ibv.TocEntry(i, r.level, r.text) for i, r in enumerate(recs) if r.kind == ibv.HEADING]
-    cover = ibv.Cover(16, 8, bytes([0xF0, 0x0F] * 8))
+    cover = ibv.Cover(16, 8, bytes([0xF0, 0x0F] * 8), bytes([0xF0, 0x0F] * 8 + [0xCC, 0x33] * 8))
     meta = {"title": "Sămânță", "author": "test", "language": "ro", "year": "1890"}
     book = ibv.Book(meta, recs, toc, cover)
     out = [("exemplu", (ROOT / "spec/examples/example.ibv").read_bytes()),
            ("stocat", ibv.write(book, block_target=200, compress=False)),
            ("comprimat", ibv.write(book, block_target=300)),
+           ("alb-negru", ibv.write(ibv.Book(meta, recs, toc, ibv.Cover(16, 8, cover.bits)), block_target=300)),
            ("un-bloc", ibv.write(ibv.Book({"title": "x", "language": "en"}, recs[:4]), compress=False))]
     txt = ROOT / "docs/mockup/texts/luceafarul.hy.txt"
     if txt.exists():
@@ -153,7 +156,7 @@ def reasaza(data: bytes, extra=(), hsize=ibv.HEADER_SIZE, meta_in_plus=()) -> by
     raw = b"".join(p.block_raw(i) for i in range(len(p.blocks)))
     bid = hashlib.sha256(meta + raw).digest()[:8]
     directory = b"".join(struct.pack("<4sIII", t, offs[t], len(x), ibv.crc32(x)) for t, x in secs)
-    head = ibv.MAGIC + struct.pack("<BBHI8sIIHHI", *ibv.VERSION, hsize, 0, bid, p.paragraph_count,
+    head = ibv.MAGIC + struct.pack("<BBHI8sIIHHI", *p.version, hsize, 0, bid, p.paragraph_count,
                                    p.text_bytes, len(secs), 0, ibv.crc32(directory))
     head += struct.pack("<I", ibv.crc32(head)) + b"\xa5" * (hsize - ibv.HEADER_SIZE)
     return head + directory + b"".join(x for _, x in secs)
@@ -256,14 +259,14 @@ def campuri(d: bytes):
         f += [(o, 4), (o + 4, 4), (o + 8, 4)]
         if off + min(ln, 8) > len(d):
             continue
-        if tag in (b"META", b"TOC ", b"BLKS", b"COVR"):
+        if tag in (b"META", b"TOC ", b"BLKS", b"COVR", b"COVG"):
             f += [(off, 2 if tag != b"BLKS" else 4)]
         if tag == b"BLKS":
             for i in range(min(u32(d, off) or 0, 64)):
                 e = off + 4 + 24 * i
                 if e + 24 <= len(d):
                     f += [(e, 4), (e + 4, 4), (e + 8, 2), (e + 10, 1), (e + 11, 1), (e + 12, 4), (e + 16, 4)]
-        if tag == b"COVR":
+        if tag in (b"COVR", b"COVG"):
             f += [(off + 2, 2), (off + 4, 1), (off + 5, 1), (off + 6, 4)]
         if tag == b"META":
             pos = off + 2

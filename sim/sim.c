@@ -3,6 +3,7 @@
 //
 //   sim screens [-o DIR]                    ecranele de pornire și de somn
 //   sim pages BOOK.ibv [-o DIR] [--from N] [-n COUNT] [--cover] [opțiuni de paginare]
+//                                           (--cover: și coperta în gri, dacă are COVG)
 //   sim stats BOOK.ibv... [opțiuni de paginare]  paginează cărți întregi: timpi,
 //                                           verificări și un hash al fiecărei pagini
 //                                           (testele cu imagini de referință)
@@ -230,6 +231,27 @@ static void draw_cover(gfx_t *g, ibv_t *book)
     free(bits);
 }
 
+// Coperta din COVG: planul hi în g, planul lo în lo_buf. False dacă nu are.
+static bool draw_cover_gray(gfx_t *g, ibv_t *book, uint8_t *lo_buf)
+{
+    uint16_t w, h;
+    uint8_t *planes;
+    if (!ibv_cover_gray(book, &w, &h, &planes)) return false;
+    gfx_t lo;
+    gfx_init(&lo, lo_buf, W, H);
+    gfx_clear(g, GFX_WHITE);
+    gfx_clear(&lo, GFX_WHITE);
+    int x0 = (W - w) / 2, y0 = (H - h) / 2, stride = (w + 7) / 8;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int i = y * stride + x / 8, m = 0x80 >> (x % 8);
+            if (!(planes[i] & m)) gfx_pixel(g, x0 + x, y0 + y, GFX_BLACK);
+            if (!(planes[stride * h + i] & m)) gfx_pixel(&lo, x0 + x, y0 + y, GFX_BLACK);
+        }
+    free(planes);
+    return true;
+}
+
 // Paginează și desenează pagina de la `pos`. Întoarce false la o eroare de citire.
 static bool render_page(gfx_t *g, const setup_t *s, ibv_t *book, layout_pos_t pos, layout_page_t *page,
                         const pageidx_t *idx)
@@ -322,7 +344,7 @@ static int cmd_pages(int argc, char **argv)
     if (!book) return 1;
     book_setup(&s, book);
 
-    static uint8_t buf[GFX_BUF_SIZE(W, H)];
+    static uint8_t buf[GFX_BUF_SIZE(W, H)], buf_lo[GFX_BUF_SIZE(W, H)];
     gfx_t g;
     gfx_init(&g, buf, W, H);
     char name[256], out[1024];
@@ -333,6 +355,12 @@ static int cmd_pages(int argc, char **argv)
         draw_cover(&g, book);
         snprintf(out, sizeof out, "%s/%s-cover.png", outdir, name);
         if (png_write(&g, out)) return 1;
+        if (draw_cover_gray(&g, book, buf_lo)) {
+            gfx_t lo;
+            gfx_init(&lo, buf_lo, W, H);
+            snprintf(out, sizeof out, "%s/%s-cover-gray.png", outdir, name);
+            if (png_write_gray2(&g, &lo, out)) return 1;
+        }
     }
     static layout_page_t page;
     pageidx_t idx;

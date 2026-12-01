@@ -35,10 +35,11 @@ def books():
         ibv.Record(ibv.BREAK),
     ]
     toc = [ibv.TocEntry(i, r.level, r.text) for i, r in enumerate(recs) if r.kind == ibv.HEADING]
-    cover = ibv.Cover(16, 8, bytes([0xF0, 0x0F] * 8))
+    cover = ibv.Cover(16, 8, bytes([0xF0, 0x0F] * 8), bytes([0xF0, 0x0F] * 8 + [0xCC, 0x33] * 8))
     meta = {"title": "Seed", "author": "fuzz", "language": "en"}
     yield "mic", ibv.write(ibv.Book(meta, recs, toc, cover), block_target=200)
-    yield "stocat", ibv.write(ibv.Book(meta, recs, toc, cover), block_target=300, compress=False)
+    plain = ibv.Cover(cover.width, cover.height, cover.bits)     # 1.0, fără COVG
+    yield "stocat", ibv.write(ibv.Book(meta, recs, toc, plain), block_target=300, compress=False)
     yield "ru", ibv.write(ibv.Book(dict(meta, language="ru"), recs[:3]), compress=True)
     yield "gol", ibv.write(ibv.Book({"title": "x", "language": "ro"}, [ibv.Record(ibv.PARA, "x")]))
 

@@ -155,7 +155,7 @@ static ibv_err_t open_book(ibv_t *b, const char *path, bool full)
     // Directorul se citește pe bucăți: CRC-ul acoperă toate intrările, dar se țin
     // doar etichetele cunoscute, prima apariție a fiecăreia. O carte mai nouă
     // poate avea oricâte secțiuni pe care firmware-ul ăsta nu le știe.
-    static const char known[IBV_MAX_SECTIONS][5] = {"META", "TOC ", "BLKS", "COVR", "TEXT"};
+    static const char known[IBV_MAX_SECTIONS][5] = {"META", "TOC ", "BLKS", "COVR", "COVG", "TEXT"};
     uint8_t dir[16 * DIR_ENTRY];
     uint32_t crc = 0;
     for (uint32_t i = 0; i < nsec; i += 16) {
@@ -366,17 +366,19 @@ int32_t ibv_toc_find(const ibv_t *b, uint32_t para)
     return found;
 }
 
-bool ibv_cover(ibv_t *b, uint16_t *w, uint16_t *h, uint8_t **bits)
+// COVR (un plan) și COVG (două planuri) au același antet (specificația, 3.8 și 3.9).
+static bool load_cover(ibv_t *b, const char *tag, uint32_t planes, uint16_t *w, uint16_t *h, uint8_t **bits)
 {
-    int i = find_section(b, "COVR");
+    int i = find_section(b, tag);
     uint8_t *p;
     if (i < 0 || b->sections[i].length < 10 || load_section(b, i, &p) != IBV_OK) return false;
     *w = rd16(p);
     *h = rd16(p + 2);
     uint32_t raw_len = rd32(p + 6), stored = b->sections[i].length - 10;
-    // cel mult ecranul în portret (specificația, 3.8): o copertă mai mare ar cere
-    // sute de KB pe un cip care n-are PSRAM
-    bool ok = *w <= 240 && *h <= 416 && raw_len == (uint32_t)(*w + 7) / 8 * *h && (*bits = malloc(raw_len ? raw_len : 1)) != NULL;
+    // cel mult ecranul în portret: o copertă mai mare ar cere sute de KB pe un
+    // cip care n-are PSRAM
+    bool ok = *w <= 240 && *h <= 416 && raw_len == planes * ((uint32_t)(*w + 7) / 8 * *h) &&
+              (*bits = malloc(raw_len ? raw_len : 1)) != NULL;
     if (ok) {
         if (p[4] == 0) ok = stored == raw_len && memcpy(*bits, p + 10, raw_len);
         else ok = p[4] == 1 && inflate_raw(p + 10, stored, *bits, raw_len);
@@ -384,6 +386,13 @@ bool ibv_cover(ibv_t *b, uint16_t *w, uint16_t *h, uint8_t **bits)
     }
     free(p);
     return ok;
+}
+
+bool ibv_cover(ibv_t *b, uint16_t *w, uint16_t *h, uint8_t **bits) { return load_cover(b, "COVR", 1, w, h, bits); }
+
+bool ibv_cover_gray(ibv_t *b, uint16_t *w, uint16_t *h, uint8_t **planes)
+{
+    return load_cover(b, "COVG", 2, w, h, planes);
 }
 
 void ibv_styles_init(ibv_styles_t *s, const ibv_record_t *r)

@@ -528,6 +528,21 @@ class TestCover(unittest.TestCase):
         self.assertEqual(c.bits, bytes([0b10000000, 0b01000000, 0b00000000, 0b10000000]))
         self.assertTrue(np.array_equal(np.asarray(cover.to_image(c)) > 0, grey > 0))
 
+    def test_gray_levels_keep_their_average(self):
+        for level in (20, 60, 128, 200, 240):
+            lv = cover.dither_levels(np.full((60, 60), float(level)), 4)
+            self.assertAlmostEqual(lv.mean() * 85, level, delta=3)
+            # un gri uniform folosește doar cele două niveluri vecine
+            self.assertLessEqual(len(set(lv.flat)), 2)
+
+    def test_gray_planes(self):
+        grey = np.array([[0, 85, 170, 255, 0, 0, 0, 0, 255, 255]], dtype=np.float32)
+        c = cover.to_cover(grey)
+        # nivelurile 0 1 2 3 0 0 0 0 3 3: hi = 0011000011, lo = 0101000011
+        self.assertEqual(c.gray, bytes([0b00110000, 0b11000000, 0b01010000, 0b11000000]))
+        self.assertEqual(list(np.asarray(cover.to_image_gray(c))[0]), [int(v) for v in grey[0]])
+        self.assertIsNone(cover.to_cover(grey, gray=False).gray)
+
     def test_load_fits_the_screen(self):
         self.assertEqual(cover.load(png(1000, 500)).width, 240)
         c = cover.load(png(500, 2000))
